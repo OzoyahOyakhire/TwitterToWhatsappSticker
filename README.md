@@ -1,0 +1,307 @@
+# WhatsApp Sticker Studio
+
+Turn an animation you own or can download — MP4, WebM, animated GIF or APNG —
+into a WhatsApp-ready animated WebP sticker (512×512, ≤ 500 KB, ≤ 10 s), then
+hand it to WhatsApp from the browser through the OS share sheet.
+
+> **What "send to WhatsApp" means here:** browsers cannot attach a file to a
+> WhatsApp chat programmatically or install stickers into WhatsApp's sticker
+> tray. The Export page gives you two honest paths: the native share sheet
+> (`navigator.share({ files })`, where you pick WhatsApp and the contact), or
+> download the `.webp` and attach it in WhatsApp yourself. A true sticker-pack
+> install requires a native wrapper later.
+
+## Status
+
+| Phase | Scope | State |
+| --- | --- | --- |
+| 0 | Conversion pipeline (FFmpeg/libwebp), WebP validation, local storage stand-in | Done — 25/25 live checks |
+| 1 | Postgres schema + Drizzle, R2 adapter, BullMQ queue, worker consumer, upload/job/sticker/local-storage API routes | Done — DB integration + API smoke verified locally; R2 and Redis/BullMQ paths unit-tested only (no credentials/server on the dev machine) |
+| 2 | Cleanup (expired temp assets, abandoned jobs, orphan sweep), Redis rate limiting, feature-flagged `POST /api/extract` + isolated worker extraction adapter | Done — cleanup + DB tests pass against local PostgreSQL, cleanup CLI verified live, extraction/SSRF/limiter unit-tested + live API validation smoke. Live Redis/BullMQ and live ssstwitter.com calls still unverified locally |
+| 3 | Homepage, Editor, Export (share sheet + download fallback + delete), PWA shell | Done — production build + live UI smoke (25/25 routes/assets/API checks); share sheet / delete button paths are browser-only and need a device pass |
+| 4 | Deployment hardening (Vercel + worker container + R2 + managed PG/Redis, presigned direct upload for >4.5 MB) | Not started |
+
+## Repository layout
+
+```
+apps/
+  web/       Next.js 16 App Router (UI + JSON API routes)
+  worker/    BullMQ worker process + FFmpeg conversion pipeline
+packages/
+  shared/    Isomorphic types, Zod schemas, key rules, LocalObjectStorage
+  backend/   Server-only: env config, Drizzle schema/migrations/repos, R2 adapter, BullMQ queue, delete tokens
+```
+
+Dependency direction: `shared ← backend ← {web, worker}`. The worker app owns
+the FFmpeg pipeline (`apps/worker/src/pipeline.ts`); `packages/backend` never
+imports it, so there is no cycle.
+
+### Why the split
+
+- **API routes never run FFmpeg.** `POST /api/convert` sniffs bytes, writes the
+  source to private storage, inserts a `pending` row, enqueues a BullMQ job and
+  returns `202`. Encoding happens only in the long-running worker container.
+- **Private storage everywhere.** `conversions.original_media_url` and
+  `output_media_url` store object keys, not public URLs. API responses swap
+  them for short-lived signed URLs (R2 presign in production, HMAC-signed
+  `/api/local-storage/...` URLs in local dev).
+- **No accounts.** The conversion UUID is the read capability. Deleting also
+  requires a delete token (`HMAC(secret, stickerId)`) that is returned **only**
+  once from `POST /api/convert` and never from read endpoints.
+
+## API
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| `POST` | `/api/convert` | Multipart upload (`file`, optional `trimToSeconds` ≤ 10). `202 { conversion, deleteToken }` |
+| `POST` | `/api/extract` | JSON `{ url }`. Feature-flagged off by default → `503 EXTRACTION_DISABLED`. Validates the link (static + DNS SSRF checks), rate-limits, enqueues extraction. `202 { conversion, deleteToken }` |
+| `GET` | `/api/jobs/:id` | Poll a conversion → `{ conversion, sticker \| null }` with fresh signed URLs |
+| `GET` | `/api/stickers/:id` | Sticker DTO `{ id, conversionId, url, size, width, height, durationSeconds, createdAt, expiresAt: null }` |
+| `GET` | `/api/stickers/:id?download=1` | Same-origin WebP download (`Content-Disposition: attachment`) |
+| `DELETE` | `/api/stickers/:id` | Requires `x-sticker-delete-token`; removes object + sticker + conversion row |
+| `GET` | `/api/local-storage/...` | Dev-only signed file server for `LocalObjectStorage` (404 when `STORAGE_DRIVER=r2`) |
+
+Error bodies match `{ "error": { "code": "...", "message": "...", "details"?: {...} } }`
+with codes from `API_ERROR_CODES` in `packages/shared/src/media/schemas.ts`.
+There is no mock extraction: with `EXTRACTION_ENABLED=false` (the default)
+`POST /api/extract` always answers `503 EXTRACTION_DISABLED`.
+
+## Web app (Phase 3)
+
+Next.js App Router pages, styled with Tailwind v4 + shadcn/ui-style primitives
+(`apps/web/src/components/ui`) on a cream/ink/lime sticker theme.
+
+| Route | What it does |
+| --- | --- |
+| `/` | Homepage: hero, composer (upload with drag & drop + max-length pills, or paste link when `/api/capabilities` says extraction is on), how-it-works, limits/privacy/honesty cards, "stickers you made here" list from localStorage |
+| `/editor/[id]` | Polls `GET /api/jobs/:id` every 1.5 s: staged progress + rotating status copy, step pills, source details; then either a live animated-WebP preview with size/length stats or a friendly failure card mapped from the API error code. Retries transient poll errors instead of dropping the view |
+| `/export/[id]` | Preloads metadata **and** the WebP bytes (same-origin `?download=1`), wraps them in a `File` kept in a ref so the share click stays inside the user gesture. Primary **Share to WhatsApp…** calls `navigator.share({ files })` only when `navigator.canShare({ files })` passes. Otherwise (or via the manual block) it offers **Download .webp**, **Open WhatsApp** (`wa.me` with a prepared message) and 3-tap attach instructions. Also handles delete (using the localStorage delete token) with an inline confirm |
+| `/offline` | Static offline fallback served by the service worker for failed navigations |
+| `/api/capabilities` | Public `{ extractionEnabled }` flag used to enable/disable the paste-link tab without initialising Redis or the DB |
+
+Sharing rules baked into the UI copy: the share sheet is opened by the device,
+the user picks WhatsApp and the contact, and the user presses send. The app
+never claims it can send messages, attach files into chats, or install
+stickers into WhatsApp's tray — the manual path says so explicitly.
+
+Client-side state (`apps/web/src/lib/client/`):
+
+- `api.ts` — typed fetch/XHR helpers (`uploadAnimation` uses XHR for real
+  upload progress); maps API error envelopes to `ApiClientError`.
+- `sticker-store.ts` — remembers `{ id, deleteToken, createdAt, label, size,
+  durationSeconds }` in `localStorage` (`wa-sticker:owned:v1`) and exposes
+  `useSyncExternalStore` adapters for the recent-stickers list and job labels.
+  The delete token never comes from read endpoints; losing localStorage only
+  loses the ability to delete from that browser.
+- `format.ts` — byte/duration formatting and friendly copy per error code.
+
+PWA shell: `app/manifest.ts` (standalone, theme colours, 192/512/maskable
+icons), `public/sw.js` (precaches `/offline` + icons; cache-first for
+`/_next/static/` and `/icons/`; network-first for navigations with the offline
+fallback; **never** caches `/api/*`, signed media URLs or downloads) and
+`components/pwa-register.tsx` (production only). It exists for an installable
+icon + offline shell only and adds no WhatsApp capability.
+
+### Rate limiting
+
+`RedisRateLimiter` (`packages/backend/src/rate-limit`) runs one atomic Lua
+fixed-window counter per client IP and bucket. `enforceRateLimit`
+(`apps/web/src/lib/server/rate-limit.ts`) applies it to:
+
+| Bucket | Endpoints | Default | When Redis is down |
+| --- | --- | --- | --- |
+| `convert` | `POST /api/convert` | 10 / 10 min | fails closed: `503 INTERNAL_ERROR` |
+| `extract` | `POST /api/extract` (after static URL checks) | 5 / 10 min | fails closed: `503 INTERNAL_ERROR` |
+| `read` | `GET /api/jobs/:id`, `GET /api/stickers/:id` | 240 / min | fails open (logged, at most once a minute) |
+
+Over-limit responses are `429 RATE_LIMITED` with `Retry-After` and
+`X-RateLimit-Limit/Remaining/Reset` headers. Client identity prefers Vercel's
+platform-set forwarding headers, then `x-real-ip`, then the first
+`x-forwarded-for` entry. All limits and windows are configurable via
+`RATE_LIMIT_*` env vars.
+
+### Cleanup and retention
+
+`runCleanup` (`packages/backend/src/cleanup`) runs inside the worker container
+every `CLEANUP_INTERVAL_MINUTES` (and immediately at start), or once via
+`pnpm --filter @whatsapp-sticker/backend cleanup:once`:
+
+1. **Database-driven expiry (batched by `CLEANUP_BATCH_SIZE`)**: rows whose
+   `expires_at` passed, rows already `expired`, and in-flight rows
+   (`pending`/`queued`/`processing`) with `updated_at` older than
+   `ABANDONED_JOB_HOURS` are cleaned. Objects under `conversions/<id>/` are
+   deleted, `assets_cleaned_at` is set, and abandoned in-flight rows become
+   `expired` with their BullMQ jobs removed best-effort. Completed rows keep
+   `completed` (only the temporary source/intermediate objects go); failed
+   rows keep `failed` and lose their temp objects.
+2. **Orphan sweep** under `conversions/` only: objects whose conversion row is
+   missing, already cleaned, expired or past `expires_at` are deleted, and
+   nothing is deleted if ownership cannot be verified against the database.
+
+`stickers/` objects and sticker rows are never touched: finished stickers
+persist until `DELETE /api/stickers/:id`. When a completion is discarded
+because the row vanished mid-encode, the worker also removes the sticker
+object it just uploaded.
+
+### Link extraction (`/api/extract`)
+
+- **Feature flag / kill switch:** `EXTRACTION_ENABLED` (default `false`). The
+  web route checks it before anything else (503); the extraction worker
+  re-checks it per job, marks the conversion `failed` with
+  `EXTRACTION_DISABLED` and refuses network/storage access even for jobs that
+  were queued before the flag was flipped.
+- **Flow:** `POST /api/extract` → static URL checks (`INVALID_URL` /
+  `UNSAFE_URL`) → rate limit → DNS resolution SSRF check → `pending` row →
+  job on the `sticker-extractions` queue → 202. The worker (never the API
+  route) runs the downloader adapter, stores the media under
+  `conversions/<id>/source/source.<ext>`, records it and enqueues the normal
+  conversion job; `GET /api/jobs/:id` shows the same status lifecycle.
+- **SSRF protection:** only `http(s)`, no credentials, internal hostname
+  suffixes and private/reserved IP literals blocked (IPv4 + IPv6, including
+  IPv4-mapped/NAT64/6to4/Teredo rules). Every request and redirect hop is
+  DNS-resolved, all answers must be public, and the connection is pinned to
+  the validated address via a custom `lookup` (no DNS rebinding between check
+  and connect). Redirects are manual, re-validated and capped at 5 hops;
+  bodies are byte-capped (25 MiB for media, 512 KiB for downloader HTML),
+  compression is disabled, and every request has a timeout.
+- **Providers (`packages/backend/src/extraction/providers.ts`):**
+  1. `DirectMediaProvider` — accepts links that directly serve an animated
+     GIF/APNG/WebM/MP4 (classified by bytes).
+  2. `SsstwitterProvider` — third-party adapter modelled on ssstwitter.com's
+     server-rendered HTMX form: GET the page, read the per-page `tt`/`ts`
+     tokens from `include-vals`, POST `tt, ts, source=form, id=<url>, locale=en`,
+     parse `data-directurl`/media links from the result HTML and download the
+     first usable file. Handles X/Twitter hosts (`x.com`, `twitter.com`,
+     `t.co` and subdomains).
+  This adapter is unofficial and fragile by nature (markup/tokens can change;
+  retryable vs non-retryable failures are classified), runs only in the worker
+  container, and has only been tested against local fixture servers — not yet
+  against the live site.
+
+## Data model (PostgreSQL)
+
+`conversions` keeps the contract columns `id, source_url, source_platform,
+status, original_media_url, output_media_url, original_size, output_size,
+duration, created_at, expires_at`, plus operational columns `source_format,
+error_code, error_message, updated_at, completed_at`.
+
+- `expires_at` = when temporary assets (source, intermediates) expire — default
+  `created_at + 24h`, configurable via `TEMPORARY_ASSET_HOURS`. After that the
+  source URL is withheld from API responses and the cleanup job may delete it.
+- `status` ∈ `pending | queued | processing | completed | failed | expired`.
+
+`stickers` holds finished stickers (`id, conversion_id, object_key, size_bytes,
+width, height, duration_seconds, frame_count, has_alpha, created_at`). A row
+exists only while the object exists; stickers have no expiry and persist until
+`DELETE /api/stickers/:id`.
+
+Migrations live in `packages/backend/drizzle` (generated by `drizzle-kit`).
+
+## Conversion pipeline (Phase 0)
+
+Per job, `convertToSticker` (`apps/worker/src/pipeline.ts`):
+
+1. Validates the payload at runtime (`conversionJobSchema`) and that the source
+   key belongs to the conversion.
+2. Loads the source object (≤ 25 MiB), classifies it from leading bytes
+   (`detectSourceFormat`) and checks it matches the declared format.
+3. Writes a scratch copy and probes it with FFprobe (`-count_packets`,
+   `-protocol_whitelist file`); rejects static sources, non-video files,
+   sources > 180 s and codecs outside the accepted list per container.
+4. Encodes with FFmpeg: `fps` cap if needed → `scale` (fill 512) → `crop`
+   512×512 → `format=yuva420p|yuv420p` → `libwebp_anim -lossless 0 -quality Q
+   -compression_level C -loop 0`. WebM alpha requires forcing the external
+   decoders (`-c:v libvpx-vp9` / `-c:v libvpx`) before `-i`; native decoders
+   drop alpha. Only the selected video stream is mapped (`-an -sn -dn`).
+5. Verifies each candidate with a strict in-repo RIFF/WEBP parser (the bundled
+   FFmpeg cannot decode animated WebP): 512×512, ≤ 500 KB, VP8X animation flag,
+   `ANIM`, ≥ 2 `ANMF` frames, duration ≤ 10 s (+50 ms ms-rounding tolerance),
+   and alpha (`VP8X` alpha flag **and** an `ALPH` sub-chunk) when the source
+   carries an unambiguous alpha signal.
+6. Uploads the first valid candidate under `stickers/<stickerId>/sticker.webp`
+   (default `stickerId = conversionId`, so retries are idempotent) and returns;
+   exhausted ladder → `STICKER_TOO_LARGE`, never an oversized file.
+
+### Calibration notes (measured on the dev machine, FFmpeg 6.1.1)
+
+- `-compression_level 6` (libwebp method 6) is pathologically slow with
+  `libwebp_anim` (>40 s for 2 s of video vs ~7 s at method 4, ~2–3 s at method
+  2). The ladder uses method 2 for quality rungs, 3–4 for squeeze rungs.
+- After an oversized attempt the worker measures the candidate's real frame
+  rate and predicts sizes for later rungs (`quality^0.5`, `fps^0.75`, ~7% per
+  compression level) to skip rungs that cannot fit. The 14 s 720p stress clip
+  goes `q75 → q9/c3/fps12` in two attempts (~15 s) and lands at 485,662 bytes.
+- Alpha detection: WebM `alpha_mode=1` and alpha pixel formats on video streams
+  require alpha in the output. GIF/APNG **always** decode to BGRA/RGBA even when
+  fully opaque, and libwebp drops alpha when no pixel is transparent, so alpha
+  is encoded for them but not structurally required. Phase 0 asserts that a
+  real transparent GIF and transparent APNG/WebM fixtures keep alpha.
+- FFmpeg's GIF encoder does not produce canvas transparency directly; the
+  validation fixture is built via `palettegen=reserve_transparent=1` +
+  `paletteuse=alpha_threshold=128`.
+
+## Local development
+
+Prerequisites: Node ≥ 22, pnpm 10.28.2, PostgreSQL, Redis. FFmpeg/FFprobe are
+bundled through `ffmpeg-static` / `ffprobe-static`.
+
+```bash
+cp .env.example .env            # fill DATABASE_URL / REDIS_URL (dev secrets have fallbacks)
+pnpm install
+pnpm db:migrate                 # apply packages/backend/drizzle migrations
+pnpm dev                        # Next.js web app on :3000
+pnpm dev:worker                 # BullMQ worker (separate terminal)
+```
+
+No Redis handy? `pnpm seed:local` runs one real conversion through the same
+pipeline + database + local storage and prints a conversion id, sticker id and
+delete token you can use against `/api/jobs/:id` and `/api/stickers/:id` (read
+endpoints fail open when Redis is down; `POST /api/convert` and `/api/extract`
+need Redis because the rate limiter and queues fail closed).
+
+Useful ops commands:
+
+```bash
+pnpm cleanup:once                                   # one cleanup pass using the configured env
+pnpm --filter @whatsapp-sticker/worker start        # runs conversion + extraction workers + cleanup scheduler
+```
+
+Link extraction stays off unless `EXTRACTION_ENABLED=true` is set for both the
+web app and the worker.
+
+The service worker registers only in production builds (`next build` +
+`next start`); use `pnpm build && pnpm --filter @whatsapp-sticker/web start` to
+try install/offline behaviour locally.
+
+## Verification
+
+```bash
+pnpm phase0          # live conversion checks (25) + all unit tests
+pnpm typecheck       # shared, backend, worker, web (next typegen + tsc)
+pnpm build           # next build
+TEST_DATABASE_URL=postgres://... pnpm --filter @whatsapp-sticker/backend test:db
+```
+
+`pnpm test` skips the Postgres tests (`repositories.test.ts`,
+`cleanup/cleanup.test.ts`) unless `TEST_DATABASE_URL` points at a disposable
+database; `test:db` runs both against a real server. There is still no
+automated test that requires Redis: the BullMQ producers/consumers, the rate
+limiter and the extraction consumers are covered by unit tests with fakes, and
+the Redis-backed limiter/queue paths (live 429s, live queue processing) have
+not been exercised end-to-end on this machine.
+
+## Deployment shape (target)
+
+- **web** — Vercel (Next.js). Needs `DATABASE_URL`, `REDIS_URL`, `STORAGE_DRIVER=r2`,
+  R2 credentials, `STORAGE_SIGNING_SECRET`, `STICKER_DELETE_SECRET`.
+  *Known gap:* Vercel functions cap request bodies at ~4.5 MB, so uploads
+  larger than that need presigned direct-to-R2 uploads; scheduled for Phase 4.
+- **worker** — Railway/Fly container running `pnpm --filter @whatsapp-sticker/worker start`
+  with a writable temp dir; same database/Redis/R2 env, `WORKER_CONCURRENCY=1`
+  by default (FFmpeg is CPU-bound). It hosts the conversion worker, the
+  extraction worker (needs outbound HTTPS egress for link extraction) and the
+  cleanup scheduler. The extraction adapter is untrusted-network code, so keep
+  this container isolated from any private network/database credentials beyond
+  what it needs.
+- **Postgres / Redis** — managed providers; run `pnpm db:migrate` on deploy.
+- **R2** — private bucket, no public access; only presigned GETs.

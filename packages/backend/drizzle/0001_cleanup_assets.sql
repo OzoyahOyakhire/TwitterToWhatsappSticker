@@ -1,0 +1,1 @@
+ALTER TABLE "conversions" ADD COLUMN "assets_cleaned_at" timestamp with time zone;
