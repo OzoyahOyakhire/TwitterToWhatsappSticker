@@ -7,6 +7,7 @@ import {
   ArrowLeft,
   ArrowRight,
   Check,
+  Download,
   Loader2,
   RefreshCw,
   Share2,
@@ -17,7 +18,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Progress } from "@/components/ui/progress";
-import { ApiClientError, getJob } from "@/lib/client/api";
+import { ApiClientError, getJob, stickerDownloadUrl } from "@/lib/client/api";
 import { formatBytes, formatSeconds, friendlyJobError } from "@/lib/client/format";
 import {
   getJobLabelSnapshot,
@@ -454,16 +455,23 @@ export function EditorClient({ conversionId }: { conversionId: string }) {
             <div className="flex flex-wrap items-center gap-3">
               <Button asChild size="lg" variant="primary">
                 <Link href={`/export/${sticker.id}`}>
-                  <Share2 aria-hidden="true" /> Continue to export
+                  <Share2 aria-hidden="true" /> Continue to share
                   <ArrowRight aria-hidden="true" />
                 </Link>
+              </Button>
+              <Button asChild size="lg" variant="secondary">
+                <a href={stickerDownloadUrl(sticker.id)} download={`whatsapp-sticker-${sticker.id.slice(0, 8)}.webp`}>
+                  <Download aria-hidden="true" /> Download .webp
+                </a>
               </Button>
               <Button asChild variant="secondary">
                 <Link href="/">Make another</Link>
               </Button>
             </div>
             <p className="text-xs leading-relaxed text-ink-soft">
-              This sticker stays online until you delete it. The delete key is kept in this browser only.
+              Extracted links and uploads produce the same sticker file. The share page opens your phone&apos;s share
+              sheet (or hands you the .webp to attach in WhatsApp). This sticker stays online until you delete it — the
+              delete key is kept in this browser only.
             </p>
           </CardContent>
         </Card>
