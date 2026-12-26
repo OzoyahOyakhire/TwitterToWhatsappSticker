@@ -3,10 +3,12 @@ import { createDatabase, type DatabaseHandle } from "@whatsapp-sticker/backend/d
 import {
   createConversionQueue,
   createExtractionQueue,
-  type ConversionQueue,
-  type ExtractionQueue,
+  createPostgresConversionQueue,
+  createPostgresExtractionQueue,
+  type ConversionQueueLike,
+  type ExtractionQueueLike,
 } from "@whatsapp-sticker/backend/queue";
-import { RedisRateLimiter, type RateLimiter } from "@whatsapp-sticker/backend/rate-limit";
+import { MemoryRateLimiter, RedisRateLimiter, type RateLimiter } from "@whatsapp-sticker/backend/rate-limit";
 import { createObjectStorage } from "@whatsapp-sticker/backend/storage";
 import type { ObjectStorage } from "@whatsapp-sticker/shared";
 
@@ -19,8 +21,8 @@ export interface ServerServices {
   config: ServerConfig;
   database: DatabaseHandle;
   storage: ObjectStorage;
-  queue: ConversionQueue;
-  extractionQueue: ExtractionQueue;
+  queue: ConversionQueueLike;
+  extractionQueue: ExtractionQueueLike;
   limiter: RateLimiter;
 }
 
@@ -34,6 +36,20 @@ async function createServices(): Promise<ServerServices> {
   const config = loadServerConfig(process.env);
   const database = createDatabase(config.database.url, { ssl: config.database.ssl, max: 5 });
   const storage = createObjectStorage(config.storage);
+
+  if (config.queue.driver === "postgres") {
+    // Redis-free local mode: jobs are the rows in `conversions` (the worker
+    // polls them) and rate limits are counted in this process's memory.
+    return {
+      config,
+      database,
+      storage,
+      queue: createPostgresConversionQueue(),
+      extractionQueue: createPostgresExtractionQueue(),
+      limiter: new MemoryRateLimiter(),
+    };
+  }
+
   const queue = createConversionQueue(config.redis.url);
   const extractionQueue = createExtractionQueue(config.redis.url);
   const limiter = new RedisRateLimiter({ redisUrl: config.redis.url });

@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import path from "node:path";
 import { RETENTION } from "@whatsapp-sticker/shared";
 
@@ -38,6 +39,15 @@ export interface R2StorageConfig {
 
 export type StorageConfig = LocalStorageConfig | R2StorageConfig;
 
+/**
+ * How background work is queued between the web app and the worker.
+ * - `redis`: BullMQ on Redis (the deployed architecture; needs REDIS_URL).
+ * - `postgres`: Postgres-only mode for local development without Redis or
+ *   BullMQ. The worker polls the `conversions` table and the web app uses an
+ *   in-memory rate limiter, so it is meant for a single local web process.
+ */
+export type QueueDriver = "redis" | "postgres";
+
 export interface RateLimitRuleConfig {
   /** Maximum requests allowed per client inside one window. */
   limit: number;
@@ -47,6 +57,9 @@ export interface RateLimitRuleConfig {
 export interface ServerConfig {
   env: "development" | "test" | "production";
   database: DatabaseConfig;
+  /** `driver` selects BullMQ/Redis or the Postgres-only local mode. */
+  queue: { driver: QueueDriver };
+  /** Empty when `queue.driver` is `postgres` and REDIS_URL is not set. */
   redis: { url: string };
   storage: StorageConfig;
   security: {
@@ -87,6 +100,15 @@ function parseBooleanEnv(value: string | undefined, fallback: boolean): boolean 
   if (["1", "true", "yes", "on"].includes(normalized)) return true;
   if (["0", "false", "no", "off"].includes(normalized)) return false;
   return fallback;
+}
+
+/**
+ * Just the link-extraction kill switch, without validating the rest of the
+ * server config. Used by `GET /api/capabilities` so the UI can tell whether
+ * extraction is enabled even when (for example) Redis is not configured yet.
+ */
+export function parseExtractionEnabled(env: ServerEnv = process.env): boolean {
+  return parseBooleanEnv(env.EXTRACTION_ENABLED, false);
 }
 
 function parsePositiveInteger(
@@ -130,15 +152,42 @@ function parseHttpUrlEnv(
 }
 
 /**
- * Local object storage directory. Relative paths resolve against `INIT_CWD`
- * (the directory `pnpm` was invoked from) so the web app and the worker, whose
- * package scripts run in different working directories, still share one local
- * bucket by default when started from the repository root.
+ * Walk up from `startDir` to the pnpm workspace root (the directory holding
+ * `pnpm-workspace.yaml`). Falls back to `startDir` when no marker is found.
+ */
+function findWorkspaceRoot(startDir: string): string {
+  const resolvedStart = path.resolve(startDir);
+  let current = resolvedStart;
+  for (let depth = 0; depth < 8; depth += 1) {
+    if (existsSync(path.join(current, "pnpm-workspace.yaml"))) return current;
+    const parent = path.dirname(current);
+    if (parent === current) break;
+    current = parent;
+  }
+  return resolvedStart;
+}
+
+/**
+ * Local object storage directory.
+ *
+ * The default must be the same bucket for every process: the web app runs from
+ * `apps/web`, the worker from `apps/worker`, and `pnpm exec` does not set
+ * `INIT_CWD`, yet all of them need to see each other's files. So the default
+ * is `<workspace root>/.data/storage`, where the workspace root comes from
+ * `INIT_CWD` when pnpm set it, otherwise from walking up from the current
+ * working directory to `pnpm-workspace.yaml`.
+ *
+ * An explicitly configured relative `STORAGE_LOCAL_DIR` is resolved against
+ * `INIT_CWD` or the current working directory; an absolute value is used as-is.
  */
 function resolveLocalStorageDir(env: ServerEnv): string {
-  const baseDir = env.INIT_CWD?.trim() || process.cwd();
   const configured = env.STORAGE_LOCAL_DIR?.trim();
-  return path.resolve(baseDir, configured && configured.length > 0 ? configured : path.join(".data", "storage"));
+  if (configured) {
+    const baseDir = env.INIT_CWD?.trim() || process.cwd();
+    return path.resolve(baseDir, configured);
+  }
+  const baseDir = env.INIT_CWD?.trim() || findWorkspaceRoot(process.cwd());
+  return path.join(baseDir, ".data", "storage");
 }
 
 /** Parse just the database settings (used by the migration script). */
@@ -173,10 +222,22 @@ export function parseServerConfig(env: ServerEnv = process.env): ServerConfig {
     else throw error;
   }
 
-  // ---- Redis ------------------------------------------------------------------
+  // ---- Queue driver + Redis -----------------------------------------------------
+  const queueDriverRaw = env.QUEUE_DRIVER?.trim().toLowerCase() || "redis";
+  let queue: ServerConfig["queue"];
+  if (queueDriverRaw === "redis" || queueDriverRaw === "postgres") {
+    queue = { driver: queueDriverRaw };
+  } else {
+    issues.push('QUEUE_DRIVER must be either "redis" or "postgres"');
+    queue = { driver: "redis" };
+  }
   const redisUrl = env.REDIS_URL?.trim() ?? "";
-  if (!redisUrl) issues.push("REDIS_URL is required");
-  else if (!/^rediss?:\/\//i.test(redisUrl)) issues.push("REDIS_URL must start with redis:// or rediss://");
+  if (queue.driver === "redis") {
+    if (!redisUrl) issues.push("REDIS_URL is required");
+    else if (!/^rediss?:\/\//i.test(redisUrl)) issues.push("REDIS_URL must start with redis:// or rediss://");
+  } else if (redisUrl && !/^rediss?:\/\//i.test(redisUrl)) {
+    issues.push("REDIS_URL must start with redis:// or rediss://");
+  }
 
   // ---- Secrets ------------------------------------------------------------------
   const signingSecret = env.STORAGE_SIGNING_SECRET?.trim() || (isProduction ? "" : DEV_SIGNING_SECRET);
@@ -291,7 +352,7 @@ export function parseServerConfig(env: ServerEnv = process.env): ServerConfig {
   };
 
   const extraction = {
-    enabled: parseBooleanEnv(env.EXTRACTION_ENABLED, false),
+    enabled: parseExtractionEnabled(env),
     thirdPartyBaseUrl: parseHttpUrlEnv(env, "EXTRACTION_THIRD_PARTY_BASE_URL", "https://ssstwitter.com/", issues),
     timeoutMs: parsePositiveInteger(env, "EXTRACTION_TIMEOUT_MS", 30_000, issues, { min: 1_000, max: 120_000 }),
   };
@@ -300,6 +361,7 @@ export function parseServerConfig(env: ServerEnv = process.env): ServerConfig {
   return {
     env: mode,
     database,
+    queue,
     redis: { url: redisUrl },
     storage,
     security,

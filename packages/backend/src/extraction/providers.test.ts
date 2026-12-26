@@ -97,6 +97,42 @@ describe("extractMediaCandidateUrls", () => {
   it("returns an empty list when there are no media links", () => {
     expect(extractMediaCandidateUrls("<div class='error'>Wrong link</div>", base)).toEqual([]);
   });
+
+  it("finds ssstwitter's current ssscdn.io download link and ignores marketing/navigation pages", () => {
+    // Markup observed on ssstwitter.com's live result page (Dec 2026): the
+    // anchor's href is the only real download URL; data-directurl is empty and
+    // there is no .mp4 extension.
+    const html = `
+      <nav>
+        <a href="https://ssstwitter.com/download-twitter-mp3">Download Twitter MP3</a>
+        <a href="https://ssstwitter.com/download-twitter-mp3" class="nav-link">MP3</a>
+        <a href="https://ssstwitter.com/about">About</a>
+      </nav>
+      <div id="result">
+        <a href="https://ssscdn.io/ssstwitter/2134675940009734202/HZ_kb9pbwAAC5xP?st=TBWaOMRS42YCtLAfOA2H8w&amp;e=1798312423"
+           data-directurl="" data-url-pos="1"
+           class="flex items-center gap-0 justify-center w-full text-center download_link download-btn ">
+          <span>Download original video</span>
+        </a>
+        <script>const rewardLink = button.getAttribute('data-directurl');</script>
+      </div>
+    `;
+    expect(extractMediaCandidateUrls(html, base)).toEqual([
+      "https://ssscdn.io/ssstwitter/2134675940009734202/HZ_kb9pbwAAC5xP?st=TBWaOMRS42YCtLAfOA2H8w&e=1798312423",
+    ]);
+  });
+
+  it("accepts non-empty data-directurl on ssscdn.io and other ssstwitter CDN subdomains", () => {
+    const html = `
+      <a data-directurl="https://ssscdn.io/ssstwitter/1/abc?st=x&amp;e=2">one</a>
+      <a href="https://cdn.ssscdn.io/ssstwitter/2/def?st=y">two</a>
+      <a href="https://ssscdn.io/ssstwitter/3/playlist.m3u8">skip playlist</a>
+    `;
+    expect(extractMediaCandidateUrls(html, base)).toEqual([
+      "https://ssscdn.io/ssstwitter/1/abc?st=x&e=2",
+      "https://cdn.ssscdn.io/ssstwitter/2/def?st=y",
+    ]);
+  });
 });
 
 describe("DirectMediaProvider", () => {

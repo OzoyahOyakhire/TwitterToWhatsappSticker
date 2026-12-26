@@ -23,9 +23,12 @@ import {
  * - `expires_at` is when the temporary source/intermediate assets expire.
  *   Finished stickers live in `stickers` and persist until deleted.
  * - `source_format`, `error_code`, `error_message`, `updated_at`,
- *   `completed_at` and `assets_cleaned_at` are operational columns added on
- *   top of the contract. `assets_cleaned_at` is set once the cleanup job has
- *   removed the conversion's temporary objects under `conversions/<id>/`.
+ *   `completed_at`, `assets_cleaned_at` and `trim_to_seconds` are operational
+ *   columns added on top of the contract. `assets_cleaned_at` is set once the
+ *   cleanup job has removed the conversion's temporary objects under
+ *   `conversions/<id>/`. `trim_to_seconds` persists the requested sticker
+ *   length so the Postgres queue driver can rebuild the conversion job from
+ *   the row alone (null means the default 10 s).
  */
 export const conversions = pgTable(
   "conversions",
@@ -47,6 +50,7 @@ export const conversions = pgTable(
     updatedAt: timestamp("updated_at", { withTimezone: true, mode: "date" }).notNull().defaultNow(),
     completedAt: timestamp("completed_at", { withTimezone: true, mode: "date" }),
     assetsCleanedAt: timestamp("assets_cleaned_at", { withTimezone: true, mode: "date" }),
+    trimToSeconds: doublePrecision("trim_to_seconds"),
   },
   (table) => [
     index("conversions_status_idx").on(table.status),

@@ -17,9 +17,16 @@ hand it to WhatsApp from the browser through the OS share sheet.
 | --- | --- | --- |
 | 0 | Conversion pipeline (FFmpeg/libwebp), WebP validation, local storage stand-in | Done — 25/25 live checks |
 | 1 | Postgres schema + Drizzle, R2 adapter, BullMQ queue, worker consumer, upload/job/sticker/local-storage API routes | Done — DB integration + API smoke verified locally; R2 and Redis/BullMQ paths unit-tested only (no credentials/server on the dev machine) |
-| 2 | Cleanup (expired temp assets, abandoned jobs, orphan sweep), Redis rate limiting, feature-flagged `POST /api/extract` + isolated worker extraction adapter | Done — cleanup + DB tests pass against local PostgreSQL, cleanup CLI verified live, extraction/SSRF/limiter unit-tested + live API validation smoke. Live Redis/BullMQ and live ssstwitter.com calls still unverified locally |
+| 2 | Cleanup (expired temp assets, abandoned jobs, orphan sweep), Redis rate limiting, feature-flagged `POST /api/extract` + isolated worker extraction adapter | Done - cleanup + DB tests pass against local PostgreSQL, cleanup CLI verified live, extraction/SSRF/limiter unit-tested + live API validation smoke. Live ssstwitter.com extraction verified against a real X link (Dec 2026); the adapter remains fragile. Live Redis/BullMQ calls still unverified locally |
 | 3 | Homepage, Editor, Export (share sheet + download fallback + delete), PWA shell | Done — production build + live UI smoke (25/25 routes/assets/API checks); share sheet / delete button paths are browser-only and need a device pass |
 | 4 | Deployment hardening (Vercel + worker container + R2 + managed PG/Redis, presigned direct upload for >4.5 MB) | Not started |
+
+**Local mode without Redis/BullMQ:** set `QUEUE_DRIVER=postgres` (see
+[Local development](#local-development)). The worker then polls the
+`conversions` table and the web app counts rate limits in process memory, so
+`EXTRACTION_ENABLED=true` paste-link → extract → convert → preview/export/delete
+runs on localhost with only PostgreSQL + the worker process. Verified
+end-to-end (13/13 smoke checks) alongside the Redis/BullMQ code path.
 
 ## Repository layout
 
@@ -60,6 +67,7 @@ imports it, so there is no cycle.
 | `GET` | `/api/stickers/:id?download=1` | Same-origin WebP download (`Content-Disposition: attachment`) |
 | `DELETE` | `/api/stickers/:id` | Requires `x-sticker-delete-token`; removes object + sticker + conversion row |
 | `GET` | `/api/local-storage/...` | Dev-only signed file server for `LocalObjectStorage` (404 when `STORAGE_DRIVER=r2`) |
+| `GET` | `/api/capabilities` | Public `{ extractionEnabled }` flag read directly from `EXTRACTION_ENABLED` (works even when the rest of the config is incomplete; no Redis/DB access) |
 
 Error bodies match `{ "error": { "code": "...", "message": "...", "details"?: {...} } }`
 with codes from `API_ERROR_CODES` in `packages/shared/src/media/schemas.ts`.
@@ -170,20 +178,27 @@ object it just uploaded.
   2. `SsstwitterProvider` — third-party adapter modelled on ssstwitter.com's
      server-rendered HTMX form: GET the page, read the per-page `tt`/`ts`
      tokens from `include-vals`, POST `tt, ts, source=form, id=<url>, locale=en`,
-     parse `data-directurl`/media links from the result HTML and download the
-     first usable file. Handles X/Twitter hosts (`x.com`, `twitter.com`,
-     `t.co` and subdomains).
+     parse media links from the result HTML and download the first usable file.
+     Handles X/Twitter hosts (`x.com`, `twitter.com`, `t.co` and subdomains).
+     The live result page (Dec 2026) puts the real download in an anchor's
+     `href` on `ssscdn.io/ssstwitter/<tweetId>/<mediaId>?st=…&e=…` (no file
+     extension, `data-directurl` empty, bytes served as
+     `application/octet-stream` MP4); the parser accepts those CDN links and
+     ignores marketing/navigation pages such as `/download-twitter-mp3`.
   This adapter is unofficial and fragile by nature (markup/tokens can change;
   retryable vs non-retryable failures are classified), runs only in the worker
-  container, and has only been tested against local fixture servers — not yet
-  against the live site.
+  container, and still fails cleanly (`EXTRACTION_FAILED`/`UNSUPPORTED_FORMAT`)
+  whenever the site changes again. The current markup is covered by fixture
+  tests and was verified live against one real X link (an MP4 re-encoded GIF).
 
 ## Data model (PostgreSQL)
 
 `conversions` keeps the contract columns `id, source_url, source_platform,
 status, original_media_url, output_media_url, original_size, output_size,
 duration, created_at, expires_at`, plus operational columns `source_format,
-error_code, error_message, updated_at, completed_at`.
+error_code, error_message, updated_at, completed_at, assets_cleaned_at,
+trim_to_seconds` (the last one lets the Postgres queue driver rebuild the
+conversion job from the row alone).
 
 - `expires_at` = when temporary assets (source, intermediates) expire — default
   `created_at + 24h`, configurable via `TEMPORARY_ASSET_HOURS`. After that the
@@ -242,32 +257,108 @@ Per job, `convertToSticker` (`apps/worker/src/pipeline.ts`):
 
 ## Local development
 
-Prerequisites: Node ≥ 22, pnpm 10.28.2, PostgreSQL, Redis. FFmpeg/FFprobe are
-bundled through `ffmpeg-static` / `ffprobe-static`.
+Prerequisites: Node ≥ 22, pnpm 10.28.2, PostgreSQL. FFmpeg/FFprobe are bundled
+through `ffmpeg-static` / `ffprobe-static`. Redis is optional (see below).
+
+The repository-root `.env` (or `.env.local`, gitignored) configures **every**
+process in local development: `apps/web` reads it in `next.config.ts`, and the
+worker, `db:migrate`, `cleanup:once`, `seed:local` and `extract:local` load it
+through `loadRepoEnv` (`packages/backend/src/env.ts`). Variables already set in
+the shell (or in `apps/web/.env*`) always win over the root files.
+
+### Quick start — no Redis, no BullMQ
+
+`QUEUE_DRIVER=postgres` replaces BullMQ with the `conversions` table itself:
+API routes only insert/update rows, the worker claims queued rows with
+`FOR UPDATE SKIP LOCKED`, and rate limits are counted in the web process's
+memory. Meant for a single local web process.
 
 ```bash
-cp .env.example .env            # fill DATABASE_URL / REDIS_URL (dev secrets have fallbacks)
 pnpm install
+pnpm local:db:start             # repo-local PostgreSQL cluster on 127.0.0.1:55432 (data in .data/pg, trust auth, no password needed)
 pnpm db:migrate                 # apply packages/backend/drizzle migrations
-pnpm dev                        # Next.js web app on :3000
-pnpm dev:worker                 # BullMQ worker (separate terminal)
 ```
 
-No Redis handy? `pnpm seed:local` runs one real conversion through the same
-pipeline + database + local storage and prints a conversion id, sticker id and
-delete token you can use against `/api/jobs/:id` and `/api/stickers/:id` (read
-endpoints fail open when Redis is down; `POST /api/convert` and `/api/extract`
-need Redis because the rate limiter and queues fail closed).
+Create a root `.env` (see `.env.example`; `.env` is gitignored):
+
+```dotenv
+QUEUE_DRIVER=postgres
+DATABASE_URL=postgres://postgres@127.0.0.1:55432/whatsapp_sticker
+DATABASE_SSL=false
+STORAGE_DRIVER=local
+STORAGE_SIGNING_SECRET=<at least 32 random chars>
+STICKER_DELETE_SECRET=<at least 32 random chars>
+EXTRACTION_ENABLED=true
+```
+
+Then run both processes (two terminals, or background them and read
+`.data/logs/*.log`):
+
+```bash
+pnpm dev                        # Next.js web app on http://localhost:3000
+pnpm dev:worker                 # conversion + extraction pollers + cleanup scheduler
+```
+
+Open `http://localhost:3000` — the **Paste link** tab is enabled when
+`EXTRACTION_ENABLED=true` (check `GET /api/capabilities`). Direct media links
+(GIF/APNG/WebM/MP4 URLs) go through the built-in direct provider; X/Twitter
+links use the unofficial `ssstwitter.com` adapter, which works for the current
+site markup (verified live on a real X link) but is fragile and breaks whenever
+ssstwitter changes its page. Restart `pnpm dev` after changing `.env`:
+Next reads it at startup. `local:db:start` uses the installed PostgreSQL
+binaries (`PG_BIN` overrides the location); `pnpm local:db:stop` stops the
+cluster.
+
+### Redis/BullMQ mode (deployed architecture)
+
+```bash
+# .env: QUEUE_DRIVER=redis (default), REDIS_URL=redis://127.0.0.1:6379
+pnpm db:migrate
+pnpm dev
+pnpm dev:worker
+```
+
+| `QUEUE_DRIVER` | Job transport | Rate limiting | Needs |
+| --- | --- | --- | --- |
+| `redis` (default) | BullMQ queues `sticker-conversions` / `sticker-extractions` on Redis | Redis fixed-window counters | `REDIS_URL` |
+| `postgres` | Worker polls the `conversions` table (`FOR UPDATE SKIP LOCKED`); retries are immediate and attempt counters are in worker memory | In-memory fixed-window counters per web process | PostgreSQL only |
+
+`QUEUE_DRIVER=postgres` differences: single web instance only (memory rate
+limits are not shared and reset on restart), no BullMQ backoff between retries
+(up to 3 immediate deliveries), job payloads are rebuilt from the row (the
+requested trim length is persisted in `conversions.trim_to_seconds`), and
+cleanup's queue-removal step is a no-op because expired rows are never claimed.
+`redis` stays the default and is what the production deployment uses.
+
+### Other local commands
+
+No worker or database at all? `pnpm extract:local -- <url> [--out file.webp] [--trim 5] [--json]`
+runs the extraction provider chain (direct media links first, then the
+third-party X/Twitter downloader) and the normal FFmpeg pipeline in a single
+process against a throwaway local bucket, then writes the `.webp` to disk. It
+needs only Node and the bundled FFmpeg — no Redis, BullMQ or database — and
+honours `EXTRACTION_THIRD_PARTY_BASE_URL` / `EXTRACTION_TIMEOUT_MS` /
+`FFMPEG_PATH` / `FFPROBE_PATH`. It always has extraction enabled because you
+invoke it explicitly; the web app's kill switch does not apply to it. Example:
+
+```bash
+pnpm extract:local -- "https://example.com/animation.gif" --out my-sticker.webp --trim 4
+```
+
+`pnpm seed:local` runs one real conversion through the same pipeline +
+database + local storage and prints a conversion id, sticker id and delete token
+you can use against `/api/jobs/:id` and `/api/stickers/:id`.
 
 Useful ops commands:
 
 ```bash
 pnpm cleanup:once                                   # one cleanup pass using the configured env
 pnpm --filter @whatsapp-sticker/worker start        # runs conversion + extraction workers + cleanup scheduler
+pnpm local:db:status                                # repo-local PostgreSQL cluster status
 ```
 
-Link extraction stays off unless `EXTRACTION_ENABLED=true` is set for both the
-web app and the worker.
+Link extraction stays off unless `EXTRACTION_ENABLED=true` is in the root
+`.env` (or the shell environment) of both the web app and the worker.
 
 The service worker registers only in production builds (`next build` +
 `next start`); use `pnpm build && pnpm --filter @whatsapp-sticker/web start` to
@@ -284,11 +375,15 @@ TEST_DATABASE_URL=postgres://... pnpm --filter @whatsapp-sticker/backend test:db
 
 `pnpm test` skips the Postgres tests (`repositories.test.ts`,
 `cleanup/cleanup.test.ts`) unless `TEST_DATABASE_URL` points at a disposable
-database; `test:db` runs both against a real server. There is still no
-automated test that requires Redis: the BullMQ producers/consumers, the rate
-limiter and the extraction consumers are covered by unit tests with fakes, and
-the Redis-backed limiter/queue paths (live 429s, live queue processing) have
-not been exercised end-to-end on this machine.
+database; `test:db` runs both against a real server sequentially (the two files
+migrate the same database, so parallel runs race). There is still no automated
+test that requires Redis: the BullMQ producers/consumers, the rate limiter and
+the extraction consumers are covered by unit tests with fakes, and the
+Redis-backed limiter/queue paths (live 429s, live queue processing) have not
+been exercised end-to-end on this machine. The Redis-free
+`QUEUE_DRIVER=postgres` flow has been verified live end-to-end (paste a direct
+media link → extraction worker → conversion worker → signed WebP → download →
+delete, plus an upload with a persisted trim length).
 
 ## Deployment shape (target)
 

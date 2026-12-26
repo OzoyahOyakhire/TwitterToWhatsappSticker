@@ -134,9 +134,16 @@ function isLikelyMediaCandidate(candidate: URL, providerHost: string): boolean {
   if (SKIPPED_PATH_PATTERN.test(path)) return false;
   const host = candidate.hostname.toLowerCase();
   if (host === "video.twimg.com" || host.endsWith(".twimg.com")) return true;
+  // ssstwitter's current result page links the real file through its CDN with
+  // no file extension and an empty `data-directurl`:
+  //   https://ssscdn.io/ssstwitter/<tweetId>/<mediaId>?st=…&e=…
+  // (the response is `application/octet-stream`, the bytes themselves are MP4).
+  if (host === "ssscdn.io" || host.endsWith(".ssscdn.io")) return true;
   if (MEDIA_PATH_PATTERN.test(path)) return true;
-  // Provider-hosted download endpoints (which usually redirect to the CDN).
-  return host === providerHost && /download/i.test(path);
+  // Provider-hosted download endpoints (which usually redirect to the CDN),
+  // but not marketing pages that merely start with "download"
+  // (e.g. /download-twitter-mp3, which serves an HTML page).
+  return host === providerHost && /^\/download(?:\.php|\/|$)/i.test(path) && !/mp3/i.test(path);
 }
 
 /**

@@ -40,6 +40,13 @@ export class EnqueueTimeoutError extends Error {
   }
 }
 
+/** Producer-side queue surface shared by the BullMQ and Postgres drivers. */
+export interface ConversionQueueLike {
+  enqueue(job: ConversionJob): Promise<string>;
+  removeJob(jobId: string): Promise<boolean>;
+  close(): Promise<void>;
+}
+
 export interface ConversionQueueOptions {
   connection: ConnectionOptions;
   /** Upper bound for one `enqueue` call so API routes never hang on Redis. */
@@ -47,7 +54,7 @@ export interface ConversionQueueOptions {
 }
 
 /** Producer-side wrapper around the BullMQ conversion queue. */
-export class ConversionQueue {
+export class ConversionQueue implements ConversionQueueLike {
   private readonly queue: Queue<ConversionJob>;
   private readonly enqueueTimeoutMs: number;
 

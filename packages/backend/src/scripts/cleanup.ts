@@ -5,27 +5,39 @@
 import { loadServerConfig } from "../config";
 import { runCleanup } from "../cleanup";
 import { createDatabase } from "../db/client";
+import { loadRepoEnv } from "../env";
 import { createConversionQueue, createExtractionQueue } from "../queue";
 import { createObjectStorage } from "../storage";
+
+loadRepoEnv();
 
 async function main(): Promise<void> {
   const config = loadServerConfig(process.env);
   const database = createDatabase(config.database.url, { ssl: config.database.ssl, max: 2 });
   const storage = createObjectStorage(config.storage);
-  const conversionQueue = createConversionQueue(config.redis.url);
-  const extractionQueue = createExtractionQueue(config.redis.url);
+
+  // With the Postgres queue driver there is no broker to remove jobs from: an
+  // expired row is already skipped by the worker's claim queries.
+  let removeJob: (jobId: string) => Promise<boolean> = async () => false;
+  let closeQueues: () => Promise<void> = async () => undefined;
+  if (config.queue.driver === "redis") {
+    const conversionQueue = createConversionQueue(config.redis.url);
+    const extractionQueue = createExtractionQueue(config.redis.url);
+    removeJob = async (jobId) => {
+      const conversionRemoved = await conversionQueue.removeJob(jobId);
+      const extractionRemoved = await extractionQueue.removeJob(jobId);
+      return conversionRemoved || extractionRemoved;
+    };
+    closeQueues = async () => {
+      await Promise.allSettled([conversionQueue.close(), extractionQueue.close()]);
+    };
+  }
 
   try {
     const summary = await runCleanup({
       db: database.db,
       storage,
-      queue: {
-        removeJob: async (jobId) => {
-          const conversionRemoved = await conversionQueue.removeJob(jobId);
-          const extractionRemoved = await extractionQueue.removeJob(jobId);
-          return conversionRemoved || extractionRemoved;
-        },
-      },
+      queue: { removeJob: (jobId) => removeJob(jobId) },
       batchSize: config.retention.cleanupBatchSize,
       abandonedJobHours: config.retention.abandonedJobHours,
       logger: (entry) => {
@@ -36,7 +48,7 @@ async function main(): Promise<void> {
     console.log(JSON.stringify({ component: "cleanup", event: "cleanup_once_summary", ...summary }));
     if (summary.failures > 0) process.exitCode = 1;
   } finally {
-    await Promise.allSettled([conversionQueue.close(), extractionQueue.close()]);
+    await closeQueues();
     await database.close();
   }
 }

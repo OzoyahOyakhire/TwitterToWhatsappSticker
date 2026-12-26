@@ -1,6 +1,9 @@
 import { parseDatabaseConfig } from "../config";
 import { createDatabase } from "../db/client";
 import { runMigrations } from "../db/migrate";
+import { loadRepoEnv } from "../env";
+
+loadRepoEnv();
 
 async function main(): Promise<void> {
   const database = parseDatabaseConfig(process.env);

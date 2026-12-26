@@ -4,6 +4,8 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { createDatabase, type DatabaseHandle } from "./client";
 import { runMigrations } from "./migrate";
 import {
+  claimNextQueuedConversion,
+  claimNextQueuedExtraction,
   completeConversion,
   createConversion,
   createExtractionConversion,
@@ -44,7 +46,7 @@ describe.skipIf(!TEST_DATABASE_URL)("database repositories", () => {
     await handle.db.delete(conversions);
   });
 
-  function newConversionInput(id = randomUUID()) {
+  function newConversionInput(id: string = randomUUID()) {
     const now = new Date("2026-03-01T10:00:00.000Z");
     return {
       id,
@@ -329,5 +331,108 @@ describe.skipIf(!TEST_DATABASE_URL)("database repositories", () => {
     expect(row?.status).toBe("completed");
     expect(row?.expiresAt?.getUTCFullYear()).toBe(2020);
     expect(await getStickerByConversionId(handle.db, id)).not.toBeNull();
+  });
+
+  describe("Postgres queue claims (QUEUE_DRIVER=postgres)", () => {
+    const now = new Date("2026-03-01T12:00:00.000Z");
+
+    async function createQueuedExtraction(id: string, createdAt: Date, overrides: { expiresAt?: Date; url?: string } = {}) {
+      await createExtractionConversion(handle.db, {
+        id,
+        sourceUrl: overrides.url ?? `https://example.com/${id}.gif`,
+        sourcePlatform: "direct",
+        expiresAt: overrides.expiresAt ?? new Date(now.getTime() + 60 * 60 * 1000),
+        now: createdAt,
+      });
+      await handle.db.update(conversions).set({ status: "queued" }).where(eq(conversions.id, id));
+      return id;
+    }
+
+    async function createQueuedUpload(id: string, createdAt: Date, overrides: { expiresAt?: Date; trimToSeconds?: number } = {}) {
+      await createConversion(handle.db, {
+        ...newConversionInput(id),
+        now: createdAt,
+        expiresAt: overrides.expiresAt ?? new Date(now.getTime() + 60 * 60 * 1000),
+        ...(overrides.trimToSeconds !== undefined ? { trimToSeconds: overrides.trimToSeconds } : {}),
+      });
+      await handle.db.update(conversions).set({ status: "queued" }).where(eq(conversions.id, id));
+      return id;
+    }
+
+    it("persists trimToSeconds on upload conversions", async () => {
+      const id = randomUUID();
+      await createQueuedUpload(id, new Date(now.getTime() - 1_000), { trimToSeconds: 3.5 });
+      const row = await getConversionById(handle.db, id);
+      expect(row?.trimToSeconds).toBe(3.5);
+      const claimed = await claimNextQueuedConversion(handle.db, now);
+      expect(claimed).toEqual({
+        conversionId: id,
+        sourceKey: `conversions/${id}/source/source.mp4`,
+        sourceFormat: "mp4",
+        trimToSeconds: 3.5,
+      });
+      // The claim moved the row to processing, so it is not handed out twice.
+      expect(await claimNextQueuedConversion(handle.db, now)).toBeNull();
+      expect((await getConversionById(handle.db, id))?.status).toBe("processing");
+    });
+
+    it("claims the oldest queued extraction first and skips expired, pending or media-bearing rows", async () => {
+      const older = await createQueuedExtraction(randomUUID(), new Date(now.getTime() - 20_000));
+      const newer = await createQueuedExtraction(randomUUID(), new Date(now.getTime() - 10_000));
+      // Still pending (the API has not finished queueing it yet): not claimable.
+      const pendingId = randomUUID();
+      await createExtractionConversion(handle.db, {
+        id: pendingId,
+        sourceUrl: "https://example.com/pending.gif",
+        sourcePlatform: "direct",
+        expiresAt: new Date(now.getTime() + 60 * 60 * 1000),
+        now: new Date(now.getTime() - 30_000),
+      });
+      // Already past expires_at.
+      await createQueuedExtraction(randomUUID(), new Date(now.getTime() - 40_000), {
+        expiresAt: new Date(now.getTime() - 1_000),
+      });
+      // Upload with media attached: conversion work, not extraction work.
+      const uploadId = await createQueuedUpload(randomUUID(), new Date(now.getTime() - 50_000));
+
+      const first = await claimNextQueuedExtraction(handle.db, now);
+      expect(first).toEqual({ conversionId: older, url: `https://example.com/${older}.gif` });
+      const second = await claimNextQueuedExtraction(handle.db, now);
+      expect(second).toEqual({ conversionId: newer, url: `https://example.com/${newer}.gif` });
+      expect(await claimNextQueuedExtraction(handle.db, now)).toBeNull();
+
+      // Extraction claims never pick conversion work; conversion claims pick the upload.
+      const conversion = await claimNextQueuedConversion(handle.db, now);
+      expect(conversion).toMatchObject({ conversionId: uploadId, trimToSeconds: null });
+      expect(await claimNextQueuedConversion(handle.db, now)).toBeNull();
+    });
+
+    it("hands an extracted conversion to the conversion claimer after recordExtractedMedia", async () => {
+      const id = await createQueuedExtraction(randomUUID(), new Date(now.getTime() - 5_000));
+      const claimed = await claimNextQueuedExtraction(handle.db, now);
+      expect(claimed?.conversionId).toBe(id);
+
+      const recorded = await recordExtractedMedia(
+        handle.db,
+        id,
+        {
+          sourceKey: `conversions/${id}/source/source.webp.gif`,
+          sourceFormat: "gif",
+          sourcePlatform: "direct",
+          originalSize: 2_048,
+        },
+        new Date(now.getTime() + 1_000),
+      );
+      expect(recorded?.status).toBe("queued");
+      expect(await claimNextQueuedExtraction(handle.db, now)).toBeNull();
+
+      const conversion = await claimNextQueuedConversion(handle.db, new Date(now.getTime() + 2_000));
+      expect(conversion).toEqual({
+        conversionId: id,
+        sourceKey: `conversions/${id}/source/source.webp.gif`,
+        sourceFormat: "gif",
+        trimToSeconds: null,
+      });
+    });
   });
 });

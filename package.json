@@ -13,8 +13,13 @@
     "lint": "pnpm -r --if-present lint",
     "typecheck": "pnpm -r --if-present typecheck",
     "test": "pnpm -r --if-present test",
+    "local:db:start": "node scripts/local-db.mjs start",
+    "local:db:stop": "node scripts/local-db.mjs stop",
+    "local:db:status": "node scripts/local-db.mjs status",
     "db:generate": "pnpm --filter @whatsapp-sticker/backend db:generate",
     "db:migrate": "pnpm --filter @whatsapp-sticker/backend db:migrate",
+    "extract:local": "pnpm --filter @whatsapp-sticker/worker extract:local",
+    "cleanup:once": "pnpm --filter @whatsapp-sticker/backend cleanup:once",
     "seed:local": "pnpm --filter @whatsapp-sticker/worker seed:local",
     "phase0:validate": "pnpm --filter @whatsapp-sticker/worker phase0:validate",
     "phase0": "pnpm phase0:validate && pnpm test"

@@ -14,6 +14,8 @@ export interface CreateConversionInput {
   originalSize: number;
   expiresAt: Date;
   now?: Date;
+  /** Requested sticker length; omitted/null means the default 10 s. */
+  trimToSeconds?: number | null;
 }
 
 /** Insert a new conversion row in `pending` state. */
@@ -39,6 +41,7 @@ export async function createConversion(db: Database, input: CreateConversionInpu
       errorMessage: null,
       completedAt: null,
       assetsCleanedAt: null,
+      trimToSeconds: input.trimToSeconds ?? null,
     })
     .returning();
   if (!row) throw new Error("Failed to insert conversion row");
@@ -140,6 +143,103 @@ export async function markConversionQueued(
     .where(and(eq(conversions.id, id), inArray(conversions.status, ["pending", "queued"])))
     .returning();
   return row ?? null;
+}
+
+export interface ClaimedExtractionJob {
+  conversionId: string;
+  url: string;
+}
+
+interface ClaimedExtractionRow {
+  [key: string]: unknown;
+  id: string;
+  source_url: string | null;
+}
+
+/**
+ * Postgres queue driver (`QUEUE_DRIVER=postgres`): atomically claim the oldest
+ * `queued` conversion that still needs link extraction (it has a `source_url`
+ * and no stored media yet) by moving it to `processing`.
+ *
+ * `FOR UPDATE SKIP LOCKED` makes concurrent worker pollers safe: each row is
+ * handed to at most one of them. Returns null when nothing is waiting.
+ */
+export async function claimNextQueuedExtraction(
+  db: Database,
+  now: Date = new Date(),
+): Promise<ClaimedExtractionJob | null> {
+  const result = await db.execute<ClaimedExtractionRow>(sql`
+    update ${conversions}
+    set status = 'processing', updated_at = ${now}
+    where id = (
+      select id from ${conversions}
+      where status = 'queued'
+        and source_url is not null
+        and original_media_url is null
+        and (expires_at is null or expires_at > ${now})
+      order by created_at asc
+      for update skip locked
+      limit 1
+    )
+    returning id, source_url
+  `);
+  const row = result.rows[0];
+  if (!row || row.source_url === null) return null;
+  return { conversionId: row.id, url: row.source_url };
+}
+
+export interface ClaimedConversionJob {
+  conversionId: string;
+  sourceKey: string;
+  sourceFormat: SourceFormat;
+  /** Null when the caller did not persist a requested length (default 10 s). */
+  trimToSeconds: number | null;
+}
+
+interface ClaimedConversionRow {
+  [key: string]: unknown;
+  id: string;
+  original_media_url: string | null;
+  source_format: string | null;
+  trim_to_seconds: number | null;
+}
+
+/**
+ * Postgres queue driver (`QUEUE_DRIVER=postgres`): atomically claim the oldest
+ * `queued` conversion that has stored media ready to encode (uploaded directly
+ * or just extracted) by moving it to `processing`.
+ *
+ * Rows without `original_media_url` are waiting for extraction and are left
+ * for {@link claimNextQueuedExtraction}. Returns null when nothing is waiting.
+ */
+export async function claimNextQueuedConversion(
+  db: Database,
+  now: Date = new Date(),
+): Promise<ClaimedConversionJob | null> {
+  const result = await db.execute<ClaimedConversionRow>(sql`
+    update ${conversions}
+    set status = 'processing', updated_at = ${now}
+    where id = (
+      select id from ${conversions}
+      where status = 'queued'
+        and original_media_url is not null
+        and source_format is not null
+        and (expires_at is null or expires_at > ${now})
+      order by created_at asc
+      for update skip locked
+      limit 1
+    )
+    returning id, original_media_url, source_format, trim_to_seconds
+  `);
+  const row = result.rows[0];
+  if (!row || row.original_media_url === null || row.source_format === null) return null;
+  const trim = row.trim_to_seconds === null ? null : Number(row.trim_to_seconds);
+  return {
+    conversionId: row.id,
+    sourceKey: row.original_media_url,
+    sourceFormat: row.source_format as SourceFormat,
+    trimToSeconds: trim !== null && Number.isFinite(trim) ? trim : null,
+  };
 }
 
 /**

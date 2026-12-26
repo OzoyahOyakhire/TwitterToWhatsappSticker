@@ -13,6 +13,7 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { loadServerConfig } from "@whatsapp-sticker/backend/config";
+import { loadRepoEnv } from "@whatsapp-sticker/backend/env";
 import { completeConversion, createConversion, createDatabase, markConversionProcessing, markConversionQueued } from "@whatsapp-sticker/backend/db";
 import { createDeleteToken } from "@whatsapp-sticker/backend/security";
 import { createObjectStorage } from "@whatsapp-sticker/backend/storage";
@@ -53,6 +54,8 @@ async function loadFixtureBytes(inputPath: string | undefined): Promise<{ bytes:
     await rm(tempDir, { recursive: true, force: true });
   }
 }
+
+loadRepoEnv();
 
 async function main(): Promise<void> {
   const config = loadServerConfig(process.env);

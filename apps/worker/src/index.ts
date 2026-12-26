@@ -6,3 +6,5 @@ export * from "./webp";
 export * from "./pipeline";
 export * from "./queue-consumer";
 export * from "./extraction-consumer";
+export * from "./postgres-queue-consumer";
+export * from "./extract-local";

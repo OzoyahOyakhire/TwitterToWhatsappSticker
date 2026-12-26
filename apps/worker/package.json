@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "tsx watch src/main.ts",
     "start": "tsx src/main.ts",
+    "extract:local": "tsx src/scripts/extract-local.ts",
     "phase0:validate": "tsx src/scripts/phase0-validate.ts",
     "seed:local": "tsx src/scripts/seed-local.ts",
     "test": "vitest run",

@@ -138,6 +138,7 @@ export async function POST(request: NextRequest) {
         originalSize: bytes.byteLength,
         expiresAt,
         now,
+        trimToSeconds,
       });
     } catch (error) {
       console.error("[api] POST /api/convert: failed to create the conversion row:", error);

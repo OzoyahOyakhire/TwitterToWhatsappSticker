@@ -1,0 +1,1 @@
+ALTER TABLE "conversions" ADD COLUMN "trim_to_seconds" double precision;

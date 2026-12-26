@@ -15,6 +15,13 @@
       "when": 1798189604479,
       "tag": "0001_cleanup_assets",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1798244184833,
+      "tag": "0002_trim_to_seconds",
+      "breakpoints": true
     }
   ]
 }

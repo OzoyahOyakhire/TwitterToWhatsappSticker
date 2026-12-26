@@ -4,10 +4,12 @@ import {
   ConfigError,
   loadServerConfig,
   parseDatabaseConfig,
+  parseExtractionEnabled,
   parseServerConfig,
   resetServerConfigCache,
   type ServerEnv,
 } from "./config";
+import { REPO_ROOT } from "./env";
 
 const BASE_ENV: ServerEnv = {
   DATABASE_URL: "postgres://user:pass@127.0.0.1:5432/whatsapp_sticker",
@@ -66,11 +68,38 @@ describe("parseServerConfig", () => {
     expect(config.extraction.enabled).toBe(false);
   });
 
-  it("resolves the default local storage directory against INIT_CWD so web and worker share a bucket", () => {
-    const config = parseServerConfig({ ...BASE_ENV, INIT_CWD: path.join(path.sep, "repo-root") });
-    expect(config.storage.driver).toBe("local");
+  it("anchors the default local storage directory to the workspace root so web and worker share a bucket", () => {
+    // Without INIT_CWD (for example `pnpm exec next start` from apps/web) the
+    // workspace root is found by walking up from the current working directory
+    // to pnpm-workspace.yaml.
+    const fromCwd = parseServerConfig({ ...BASE_ENV, INIT_CWD: "" });
+    expect(fromCwd.storage.driver).toBe("local");
+    if (fromCwd.storage.driver === "local") {
+      expect(fromCwd.storage.localDir).toBe(path.join(REPO_ROOT, ".data", "storage"));
+    }
+    // When pnpm sets INIT_CWD (the directory pnpm was invoked from), that
+    // workspace root is used instead.
+    const fakeRoot = path.resolve(path.sep, "repo-root");
+    const fromInitCwd = parseServerConfig({ ...BASE_ENV, INIT_CWD: fakeRoot });
+    if (fromInitCwd.storage.driver === "local") {
+      expect(fromInitCwd.storage.localDir).toBe(path.join(fakeRoot, ".data", "storage"));
+    }
+  });
+
+  it("resolves an explicit relative STORAGE_LOCAL_DIR against INIT_CWD or cwd", () => {
+    const fakeRoot = path.resolve(path.sep, "repo-root");
+    const config = parseServerConfig({
+      ...BASE_ENV,
+      INIT_CWD: fakeRoot,
+      STORAGE_LOCAL_DIR: "var/bucket",
+    });
     if (config.storage.driver === "local") {
-      expect(config.storage.localDir).toBe(path.resolve(path.join(path.sep, "repo-root"), ".data", "storage"));
+      expect(config.storage.localDir).toBe(path.resolve(fakeRoot, "var/bucket"));
+    }
+    const absolute = path.resolve(path.sep, "srv", "bucket");
+    const withAbsolute = parseServerConfig({ ...BASE_ENV, STORAGE_LOCAL_DIR: absolute });
+    if (withAbsolute.storage.driver === "local") {
+      expect(withAbsolute.storage.localDir).toBe(absolute);
     }
   });
 
@@ -275,6 +304,49 @@ describe("parseServerConfig phase 2 settings", () => {
     expect(text).toMatch(/RATE_LIMIT_CONVERT_MAX/);
     expect(text).toMatch(/RATE_LIMIT_EXTRACT_WINDOW_SECONDS/);
     expect(text).toMatch(/RATE_LIMIT_READ_MAX/);
+  });
+});
+
+describe("QUEUE_DRIVER and extraction flag", () => {
+  it("defaults to the Redis/BullMQ driver", () => {
+    const config = parseServerConfig(BASE_ENV);
+    expect(config.queue).toEqual({ driver: "redis" });
+    expect(config.redis.url).toBe("redis://127.0.0.1:6379");
+  });
+
+  it("allows the Postgres-only driver without REDIS_URL", () => {
+    const config = parseServerConfig({
+      DATABASE_URL: BASE_ENV.DATABASE_URL,
+      QUEUE_DRIVER: "postgres",
+      EXTRACTION_ENABLED: "true",
+    });
+    expect(config.queue).toEqual({ driver: "postgres" });
+    expect(config.redis.url).toBe("");
+    expect(config.extraction.enabled).toBe(true);
+  });
+
+  it("still validates REDIS_URL when the Postgres driver is combined with one", () => {
+    const error = captureConfigError({
+      DATABASE_URL: BASE_ENV.DATABASE_URL,
+      QUEUE_DRIVER: "postgres",
+      REDIS_URL: "http://localhost:6379",
+    });
+    expect(error.issues.join("\n")).toMatch(/REDIS_URL must start with redis/);
+  });
+
+  it("rejects an unknown queue driver", () => {
+    const error = captureConfigError({ ...BASE_ENV, QUEUE_DRIVER: "sqs" });
+    expect(error.issues.join("\n")).toMatch(/QUEUE_DRIVER must be either "redis" or "postgres"/);
+  });
+
+  it("reads only the link-extraction flag via parseExtractionEnabled", () => {
+    expect(parseExtractionEnabled({})).toBe(false);
+    expect(parseExtractionEnabled({ EXTRACTION_ENABLED: "false" })).toBe(false);
+    expect(parseExtractionEnabled({ EXTRACTION_ENABLED: "true" })).toBe(true);
+    expect(parseExtractionEnabled({ EXTRACTION_ENABLED: "1" })).toBe(true);
+    expect(parseExtractionEnabled({ EXTRACTION_ENABLED: "on" })).toBe(true);
+    expect(parseExtractionEnabled({ EXTRACTION_ENABLED: "off" })).toBe(false);
+    expect(parseExtractionEnabled({ EXTRACTION_ENABLED: "maybe" })).toBe(false);
   });
 });
 

@@ -32,6 +32,13 @@ export function buildExtractionJobOptions(
   };
 }
 
+/** Producer-side queue surface shared by the BullMQ and Postgres drivers. */
+export interface ExtractionQueueLike {
+  enqueue(job: ExtractionJob): Promise<string>;
+  removeJob(jobId: string): Promise<boolean>;
+  close(): Promise<void>;
+}
+
 export interface ExtractionQueueOptions {
   connection: ConnectionOptions;
   /** Upper bound for one `enqueue`/`removeJob` call so callers never hang on Redis. */
@@ -39,7 +46,7 @@ export interface ExtractionQueueOptions {
 }
 
 /** Producer-side wrapper around the BullMQ link-extraction queue. */
-export class ExtractionQueue {
+export class ExtractionQueue implements ExtractionQueueLike {
   private readonly queue: Queue<ExtractionJob>;
   private readonly enqueueTimeoutMs: number;
 
