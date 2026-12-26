@@ -19,14 +19,15 @@ hand it to WhatsApp from the browser through the OS share sheet.
 | 1 | Postgres schema + Drizzle, R2 adapter, BullMQ queue, worker consumer, upload/job/sticker/local-storage API routes | Done — DB integration + API smoke verified locally; R2 and Redis/BullMQ paths unit-tested only (no credentials/server on the dev machine) |
 | 2 | Cleanup (expired temp assets, abandoned jobs, orphan sweep), Redis rate limiting, feature-flagged `POST /api/extract` + isolated worker extraction adapter | Done - cleanup + DB tests pass against local PostgreSQL, cleanup CLI verified live, extraction/SSRF/limiter unit-tested + live API validation smoke. Live ssstwitter.com extraction verified against a real X link (Dec 2026); the adapter remains fragile. Live Redis/BullMQ calls still unverified locally |
 | 3 | Homepage, Editor, Export (share sheet + download fallback + delete), PWA shell | Done — production build + live UI smoke (25/25 routes/assets/API checks); share sheet / delete button paths are browser-only and need a device pass |
-| 4 | Deployment hardening (Vercel + worker container + R2 + managed PG/Redis, presigned direct upload for >4.5 MB) | Not started |
+| 4 | Deployment hardening (Vercel + worker container + R2 + managed PG (+ optional Redis), presigned direct upload for >4.5 MB) | Not started |
 
-**Local mode without Redis/BullMQ:** set `QUEUE_DRIVER=postgres` (see
+**Redis-free mode:** set `QUEUE_DRIVER=postgres` (see
 [Local development](#local-development)). The worker then polls the
-`conversions` table and the web app counts rate limits in process memory, so
-`EXTRACTION_ENABLED=true` paste-link → extract → convert → preview/export/delete
-runs on localhost with only PostgreSQL + the worker process. Verified
-end-to-end (13/13 smoke checks) alongside the Redis/BullMQ code path.
+`conversions` table and rate limits are stored in the shared Postgres
+`rate_limits` table, so `EXTRACTION_ENABLED=true` paste-link → extract →
+convert → preview/export/delete runs with only PostgreSQL + the worker process
+— locally or deployed (rate limits hold across serverless web instances). The
+original Redis/BullMQ code path remains available as `QUEUE_DRIVER=redis`.
 
 ## Repository layout
 
@@ -205,6 +206,9 @@ conversion job from the row alone).
   source URL is withheld from API responses and the cleanup job may delete it.
 - `status` ∈ `pending | queued | processing | completed | failed | expired`.
 
+`rate_limits` holds the Redis-free rate-limiter counters (`key, count,
+reset_at`), one row per bucket + client identifier.
+
 `stickers` holds finished stickers (`id, conversion_id, object_key, size_bytes,
 width, height, duration_seconds, frame_count, has_alpha, created_at`). A row
 exists only while the object exists; stickers have no expiry and persist until
@@ -270,8 +274,9 @@ the shell (or in `apps/web/.env*`) always win over the root files.
 
 `QUEUE_DRIVER=postgres` replaces BullMQ with the `conversions` table itself:
 API routes only insert/update rows, the worker claims queued rows with
-`FOR UPDATE SKIP LOCKED`, and rate limits are counted in the web process's
-memory. Meant for a single local web process.
+`FOR UPDATE SKIP LOCKED`, and rate limits live in the Postgres `rate_limits`
+table (one atomic upsert per request, shared by every web instance and kept
+across cold starts). No Redis service is needed, locally or in production.
 
 ```bash
 pnpm install
@@ -309,10 +314,14 @@ Next reads it at startup. `local:db:start` uses the installed PostgreSQL
 binaries (`PG_BIN` overrides the location); `pnpm local:db:stop` stops the
 cluster.
 
-### Redis/BullMQ mode (deployed architecture)
+### Queue drivers: `postgres` (no Redis) vs `redis` (BullMQ)
+
+Both drivers are complete; pick one with `QUEUE_DRIVER` and set the same value
+on the web app and the worker.
 
 ```bash
-# .env: QUEUE_DRIVER=redis (default), REDIS_URL=redis://127.0.0.1:6379
+# Redis-free: QUEUE_DRIVER=postgres (no REDIS_URL needed)
+# BullMQ:      QUEUE_DRIVER=redis, REDIS_URL=redis://127.0.0.1:6379
 pnpm db:migrate
 pnpm dev
 pnpm dev:worker
@@ -320,15 +329,20 @@ pnpm dev:worker
 
 | `QUEUE_DRIVER` | Job transport | Rate limiting | Needs |
 | --- | --- | --- | --- |
-| `redis` (default) | BullMQ queues `sticker-conversions` / `sticker-extractions` on Redis | Redis fixed-window counters | `REDIS_URL` |
-| `postgres` | Worker polls the `conversions` table (`FOR UPDATE SKIP LOCKED`); retries are immediate and attempt counters are in worker memory | In-memory fixed-window counters per web process | PostgreSQL only |
+| `postgres` | Worker polls the `conversions` table every ~400 ms (`FOR UPDATE SKIP LOCKED`); retries are immediate and attempt counters are in worker memory | Postgres fixed-window counters in `rate_limits` (shared by every web instance; expired rows pruned opportunistically) | PostgreSQL only |
+| `redis` (default) | BullMQ queues `sticker-conversions` / `sticker-extractions` on Redis with exponential backoff | Redis fixed-window counters | `REDIS_URL` |
 
-`QUEUE_DRIVER=postgres` differences: single web instance only (memory rate
-limits are not shared and reset on restart), no BullMQ backoff between retries
-(up to 3 immediate deliveries), job payloads are rebuilt from the row (the
-requested trim length is persisted in `conversions.trim_to_seconds`), and
-cleanup's queue-removal step is a no-op because expired rows are never claimed.
-`redis` stays the default and is what the production deployment uses.
+`QUEUE_DRIVER=postgres` differences: no BullMQ backoff between retries (up to 3
+immediate deliveries, counters reset if the worker restarts), job payloads are
+rebuilt from the row (the requested trim length is persisted in
+`conversions.trim_to_seconds`), and cleanup's queue-removal step is a no-op
+because expired rows are never claimed. The worker's two pollers issue about
+five small indexed queries per second per worker, which is negligible for a
+managed Postgres. Rate-limit failures go through the same paths as with Redis:
+convert/extract fail closed (503), reads fail open.
+
+`QUEUE_DRIVER=redis` keeps BullMQ's retry/backoff handling and is useful if you
+expect heavy queue volume; `QUEUE_DRIVER=postgres` needs no Redis at all.
 
 ### Other local commands
 

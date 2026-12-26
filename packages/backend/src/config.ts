@@ -42,9 +42,9 @@ export type StorageConfig = LocalStorageConfig | R2StorageConfig;
 /**
  * How background work is queued between the web app and the worker.
  * - `redis`: BullMQ on Redis (the deployed architecture; needs REDIS_URL).
- * - `postgres`: Postgres-only mode for local development without Redis or
- *   BullMQ. The worker polls the `conversions` table and the web app uses an
- *   in-memory rate limiter, so it is meant for a single local web process.
+ * - `postgres`: Redis-free mode. The worker polls the `conversions` table and
+ *   rate limits are stored in the shared Postgres `rate_limits` table, so it
+ *   works locally and on serverless web instances without Redis or BullMQ.
  */
 export type QueueDriver = "redis" | "postgres";
 

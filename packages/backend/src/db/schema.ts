@@ -85,6 +85,22 @@ export const stickers = pgTable(
   ],
 );
 
+/**
+ * Fixed-window counters used by the Postgres rate limiter
+ * (`QUEUE_DRIVER=postgres`). Shared by every web instance, so rate limits hold
+ * across Vercel serverless instances and cold starts. Expired rows are pruned
+ * by the limiter itself.
+ */
+export const rateLimits = pgTable(
+  "rate_limits",
+  {
+    key: text("key").primaryKey(),
+    count: integer("count").notNull(),
+    resetAt: timestamp("reset_at", { withTimezone: true, mode: "date" }).notNull(),
+  },
+  (table) => [index("rate_limits_reset_at_idx").on(table.resetAt)],
+);
+
 export type ConversionRow = typeof conversions.$inferSelect;
 export type NewConversionRow = typeof conversions.$inferInsert;
 export type StickerRow = typeof stickers.$inferSelect;
