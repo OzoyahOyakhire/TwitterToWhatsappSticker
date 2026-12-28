@@ -1,6 +1,9 @@
 FROM node:22-bookworm-slim
 
-RUN corepack enable
+# Install pnpm directly: corepack can fail or hang on its download prompt in
+# non-interactive container builds (stale signature keys, no TTY).
+RUN npm install --global pnpm@10.28.2
+
 WORKDIR /app
 
 COPY . .
