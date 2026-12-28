@@ -23,5 +23,9 @@
     "seed:local": "pnpm --filter @whatsapp-sticker/worker seed:local",
     "phase0:validate": "pnpm --filter @whatsapp-sticker/worker phase0:validate",
     "phase0": "pnpm phase0:validate && pnpm test"
+  },
+  "dependencies": {
+    "@neon/config": "^1.20.0",
+    "@neon/env": "^2.2.1"
   }
 }
