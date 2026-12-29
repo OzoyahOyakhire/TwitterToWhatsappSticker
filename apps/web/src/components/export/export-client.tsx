@@ -20,6 +20,7 @@ import { ActionChip } from "@/components/ui/action-chip";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
+import { PreviewImage } from "@/components/ui/preview-image";
 import { SpecStats } from "@/components/ui/spec-stats";
 import { ApiClientError, deleteSticker, getSticker, stickerDownloadUrl } from "@/lib/client/api";
 import { formatBytes, formatSeconds, formatShortDate } from "@/lib/client/format";
@@ -327,11 +328,9 @@ export function ExportClient({ stickerId }: { stickerId: string }) {
             </div>
             <div className="bg-checker mx-auto flex size-60 items-center justify-center rounded-[1.15rem] border-[1.5px] border-ink shadow-ink-sm sm:size-72">
               {previewUrl ? (
-                <img
+                <PreviewImage
                   src={previewUrl}
                   alt="Animated preview of your sticker"
-                  width={512}
-                  height={512}
                   className="size-48 rounded-xl object-contain drop-shadow-[5px_5px_0_rgba(22,23,19,0.85)] sm:size-56"
                 />
               ) : (

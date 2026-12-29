@@ -16,6 +16,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Progress } from "@/components/ui/progress";
+import { PreviewImage } from "@/components/ui/preview-image";
 import { SpecStats } from "@/components/ui/spec-stats";
 import { ApiClientError, getJob, stickerDownloadUrl } from "@/lib/client/api";
 import { formatBytes, formatSeconds, friendlyJobError } from "@/lib/client/format";
@@ -433,11 +434,9 @@ export function EditorClient({ conversionId }: { conversionId: string }) {
             <div className="mt-6 grid gap-5 sm:grid-cols-[auto_minmax(0,1fr)] sm:items-center sm:gap-6">
               <div className="bg-checker mx-auto flex size-52 items-center justify-center rounded-[1.15rem] border-[1.5px] border-ink shadow-ink-sm sm:mx-0 sm:size-56">
                 {/* Animated WebP preview from a short-lived signed URL. */}
-                <img
+                <PreviewImage
                   src={sticker.url}
                   alt="Animated preview of your sticker"
-                  width={512}
-                  height={512}
                   className="size-40 rounded-xl object-contain drop-shadow-[4px_4px_0_rgba(22,23,19,0.85)] sm:size-44"
                 />
               </div>
