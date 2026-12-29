@@ -1,8 +1,26 @@
 import type { Metadata, Viewport } from "next";
+import localFont from "next/font/local";
 import { PwaRegister } from "@/components/pwa-register";
 import { SiteFooter } from "@/components/site-footer";
 import { SiteHeader } from "@/components/site-header";
 import "./globals.css";
+
+// Self-hosted so builds never depend on fetching fonts from Google.
+const manrope = localFont({
+  src: "./fonts/manrope-latin.woff2",
+  weight: "400 800",
+  style: "normal",
+  variable: "--font-manrope",
+  display: "swap",
+});
+
+const anton = localFont({
+  src: "./fonts/anton-latin.woff2",
+  weight: "400",
+  style: "normal",
+  variable: "--font-anton",
+  display: "swap",
+});
 
 export const metadata: Metadata = {
   title: {
@@ -24,7 +42,7 @@ export const metadata: Metadata = {
 };
 
 export const viewport: Viewport = {
-  themeColor: "#f6f3e7",
+  themeColor: "#f4efe5",
   width: "device-width",
   initialScale: 1,
   viewportFit: "cover",
@@ -36,11 +54,11 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
     // nodes to <html>/<body> before React hydrates. Without these two markers
     // React reports a hydration mismatch in dev (and Next shows an error badge);
     // the app itself is rendered by our own components below.
-    <html lang="en" suppressHydrationWarning>
-      <body className="flex min-h-dvh flex-col bg-cream text-ink antialiased" suppressHydrationWarning>
+    <html lang="en" className={`${manrope.variable} ${anton.variable}`} suppressHydrationWarning>
+      <body className="flex min-h-dvh flex-col bg-cream font-sans text-ink antialiased" suppressHydrationWarning>
         <a
           href="#main"
-          className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-50 focus:rounded-full focus:border-2 focus:border-ink focus:bg-lime focus:px-4 focus:py-2 focus:font-bold focus:shadow-pop"
+          className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-50 focus:rounded-full focus:border-[1.5px] focus:border-ink focus:bg-orange focus:px-4 focus:py-2 focus:text-sm focus:font-bold focus:shadow-ink-sm"
         >
           Skip to content
         </a>

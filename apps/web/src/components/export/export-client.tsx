@@ -1,10 +1,10 @@
 "use client";
 
-import { useEffect, useRef, useState, type MouseEvent } from "react";
+import { useEffect, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import Link from "next/link";
 import {
   AlertTriangle,
-  ArrowRight,
+  ArrowLeft,
   Check,
   Download,
   ExternalLink,
@@ -15,20 +15,21 @@ import {
   Trash2,
 } from "lucide-react";
 import { STICKER_SPEC, type StickerResponse } from "@whatsapp-sticker/shared/media";
+import { PageCanvas } from "@/components/canvas";
+import { ActionChip } from "@/components/ui/action-chip";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent } from "@/components/ui/card";
+import { SpecStats } from "@/components/ui/spec-stats";
 import { ApiClientError, deleteSticker, getSticker, stickerDownloadUrl } from "@/lib/client/api";
 import { formatBytes, formatSeconds, formatShortDate } from "@/lib/client/format";
 import { forgetSticker, getOwnedSticker, rememberSticker } from "@/lib/client/sticker-store";
+import { cn } from "@/lib/utils";
 
 /** Opens WhatsApp with a short prepared message; the user still picks the chat and attaches the file. */
 const WHATSAPP_SHARE_URL = `https://wa.me/?text=${encodeURIComponent("Made with Sticker Studio")}`;
 
-const CHECKERBOARD = {
-  backgroundImage: "repeating-conic-gradient(#e8e3d2 0% 25%, #fffdf5 0% 50%)",
-  backgroundSize: "24px 24px",
-} as const;
+const KICKER = "label-mono flex items-center gap-2 text-[11px] font-bold text-ink-soft sm:text-xs";
 
 type LoadState = "loading" | "ready" | "missing" | "error";
 type ShareState = "idle" | "sharing" | "shared" | "error";
@@ -42,6 +43,25 @@ function canShareFile(file: File): boolean {
   } catch {
     return false;
   }
+}
+
+function ModuleBar({ children }: { children: ReactNode }) {
+  return (
+    <span className="label-mono inline-flex items-center gap-2 text-[10.5px] font-bold text-ink">
+      <span aria-hidden="true" className="size-2 shrink-0 bg-orange" />
+      {children}
+    </span>
+  );
+}
+
+function ExportShell({ children, narrow = false }: { children: ReactNode; narrow?: boolean }) {
+  return (
+    <PageCanvas>
+      <div className={cn("mx-auto w-full px-4 py-8 sm:px-6 sm:py-14", narrow ? "max-w-xl" : "max-w-5xl")}>
+        {children}
+      </div>
+    </PageCanvas>
+  );
 }
 
 export function ExportClient({ stickerId }: { stickerId: string }) {
@@ -197,18 +217,23 @@ export function ExportClient({ stickerId }: { stickerId: string }) {
   // ---- Loading ---------------------------------------------------------------------
   if (loadState === "loading") {
     return (
-      <div className="mx-auto w-full max-w-5xl px-4 py-10 sm:px-6 sm:py-14">
-        <div className="space-y-3">
-          <Badge variant="paper">Preparing your sticker</Badge>
-          <h1 className="text-4xl font-black tracking-tight sm:text-5xl">Send it to WhatsApp.</h1>
+      <ExportShell>
+        <div className="max-w-3xl">
+          <p className={KICKER}>
+            <span aria-hidden="true" className="size-2 shrink-0 bg-orange" />
+            Module 03 — Export
+          </p>
+          <h1 className="title-poster mt-3 text-[2.6rem] text-balance sm:text-6xl">
+            Send it to <span className="text-orange">WhatsApp.</span>
+          </h1>
         </div>
-        <Card className="mt-8">
-          <CardContent className="flex items-center gap-3">
-            <Loader2 className="size-5 animate-spin" aria-hidden="true" />
-            <p className="font-bold">Fetching the sticker file and getting it ready to share…</p>
+        <Card className="mt-7 shadow-orange">
+          <CardContent className="flex items-center gap-3 p-5 sm:p-6">
+            <Loader2 className="size-5 shrink-0 animate-spin text-orange" aria-hidden="true" />
+            <p className="text-sm font-bold sm:text-base">Fetching the sticker file and getting it ready to share…</p>
           </CardContent>
         </Card>
-      </div>
+      </ExportShell>
     );
   }
 
@@ -216,35 +241,57 @@ export function ExportClient({ stickerId }: { stickerId: string }) {
   if (loadState === "missing" || loadState === "error" || !sticker) {
     const missing = loadState === "missing";
     return (
-      <div className="mx-auto w-full max-w-xl px-4 py-16 sm:px-6">
-        <Card>
-          <CardHeader>
-            <div className="mb-2 flex size-12 items-center justify-center rounded-2xl border-2 border-ink bg-sun shadow-pop-sm">
+      <ExportShell narrow>
+        <Card className="shadow-orange">
+          <CardContent className="p-5 sm:p-7">
+            <ModuleBar>Module 03 — Export</ModuleBar>
+            <span className="mt-5 grid size-12 place-items-center rounded-[0.85rem] border-[1.5px] border-ink bg-butter shadow-ink-xs">
               <AlertTriangle className="size-5" aria-hidden="true" />
-            </div>
-            <CardTitle>
-              {missing ? "This sticker isn't here anymore" : (loadError?.title ?? "We couldn't load this sticker")}
-            </CardTitle>
-            <CardDescription>
+            </span>
+            <h1 className="title-poster mt-4 text-[2.1rem] text-balance sm:text-[2.7rem]">
+              {missing ? (
+                <>
+                  This sticker isn&apos;t <span className="text-orange">here anymore.</span>
+                </>
+              ) : (
+                <>
+                  We couldn&apos;t load <span className="text-orange">this sticker.</span>
+                </>
+              )}
+            </h1>
+            <p className="mt-3 text-sm leading-relaxed text-ink-soft sm:text-[15px]">
               {missing
                 ? "It may have been deleted by its creator, or the link is wrong. Stickers live only until they're removed."
                 : (loadError?.message ?? "Please try again in a moment.")}
-            </CardDescription>
-          </CardHeader>
-          <CardContent className="flex flex-wrap gap-3">
-            {!missing ? (
-              <Button type="button" variant="primary" onClick={handleRetry}>
-                <RefreshCw aria-hidden="true" /> Try again
+            </p>
+            <div className="mt-5 flex flex-col gap-2.5 sm:flex-row">
+              {!missing ? (
+                <Button
+                  type="button"
+                  size="lg"
+                  className="w-full justify-between sm:w-auto sm:justify-start sm:gap-6"
+                  onClick={handleRetry}
+                >
+                  Try again{" "}
+                  <ActionChip>
+                    <RefreshCw />
+                  </ActionChip>
+                </Button>
+              ) : null}
+              <Button
+                asChild
+                size="lg"
+                variant={missing ? "primary" : "secondary"}
+                className={cn("w-full", missing && "justify-between sm:w-auto sm:justify-start sm:gap-6")}
+              >
+                <Link href="/">
+                  Make a sticker {missing ? <ActionChip /> : null}
+                </Link>
               </Button>
-            ) : null}
-            <Button asChild variant={missing ? "primary" : "secondary"}>
-              <Link href="/">
-                Make a sticker <ArrowRight aria-hidden="true" />
-              </Link>
-            </Button>
+            </div>
           </CardContent>
         </Card>
-      </div>
+      </ExportShell>
     );
   }
 
@@ -254,63 +301,45 @@ export function ExportClient({ stickerId }: { stickerId: string }) {
   const shareSupported = canShare === true;
 
   return (
-    <div className="mx-auto w-full max-w-5xl px-4 py-10 sm:px-6 sm:py-14">
-      <div className="space-y-3">
-        <div className="flex flex-wrap items-center gap-2">
-          <Badge variant="lime">
-            <Check aria-hidden="true" /> Sticker ready
-          </Badge>
-          <Badge variant="paper">ID {sticker.id.slice(0, 8)}…</Badge>
-        </div>
-        <h1 className="text-balance text-4xl font-black tracking-tight sm:text-5xl">Send it to WhatsApp.</h1>
-        <p className="max-w-2xl text-pretty text-base leading-relaxed text-ink-soft sm:text-lg">
-          {shareSupported
-            ? "Tap the button and pick WhatsApp in your phone's share sheet, then choose the chat. You press send — Sticker Studio can't do that part."
-            : "This browser can't open a file share sheet, so download the .webp below and attach it in WhatsApp in a few taps."}
-        </p>
+    <ExportShell>
+      <div className="flex flex-wrap items-center gap-2">
+        <Badge variant="orange">
+          <Check aria-hidden="true" /> Sticker ready
+        </Badge>
+        <Badge variant="paper">ID {sticker.id.slice(0, 8)}…</Badge>
       </div>
+      <h1 className="title-poster mt-3 text-[2.55rem] text-balance min-[400px]:text-[2.9rem] sm:text-[3.8rem]">
+        Send it to <span className="text-orange">WhatsApp.</span>
+      </h1>
+      <p className="mt-3 max-w-2xl text-pretty text-[15px] leading-relaxed text-ink-soft sm:text-base">
+        {shareSupported
+          ? "Tap the button and pick WhatsApp in your phone's share sheet, then choose the chat. You press send — Sticker Studio can't do that part."
+          : "This browser can't open a file share sheet, so download the .webp below and attach it in WhatsApp in a few taps."}
+      </p>
 
-      <div className="mt-8 grid gap-6 lg:grid-cols-[minmax(0,0.95fr)_minmax(0,1.05fr)] lg:items-start">
+      <div className="mt-7 grid gap-5 sm:mt-9 sm:gap-6 lg:grid-cols-[minmax(0,0.95fr)_minmax(0,1.05fr)] lg:items-start">
         {/* Preview */}
-        <Card className="overflow-hidden">
-          <CardContent className="space-y-5">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-sm font-extrabold">Your sticker</span>
-              <span className="text-xs font-bold text-ink-soft">loops forever · silent</span>
+        <Card className="shadow-ink-sm">
+          <CardContent className="space-y-4 p-4 sm:p-5">
+            <div className="label-mono flex items-center justify-between gap-2 text-[10px] font-bold">
+              <span className="text-ink">Your sticker</span>
+              <span className="text-ink-mute">Loops forever · silent</span>
             </div>
-            <div
-              className="mx-auto flex size-64 items-center justify-center rounded-3xl border-2 border-ink shadow-pop sm:size-72"
-              style={CHECKERBOARD}
-            >
+            <div className="bg-checker mx-auto flex size-60 items-center justify-center rounded-[1.15rem] border-[1.5px] border-ink shadow-ink-sm sm:size-72">
               {previewUrl ? (
                 <img
                   src={previewUrl}
                   alt="Animated preview of your sticker"
                   width={512}
                   height={512}
-                  className="size-52 rounded-2xl object-contain drop-shadow-[6px_6px_0_rgba(13,27,18,0.85)] sm:size-60"
+                  className="size-48 rounded-xl object-contain drop-shadow-[5px_5px_0_rgba(22,23,19,0.85)] sm:size-56"
                 />
               ) : (
-                <Loader2 className="size-6 animate-spin" aria-hidden="true" />
+                <Loader2 className="size-6 animate-spin text-orange" aria-hidden="true" />
               )}
             </div>
-            <dl className="grid grid-cols-3 gap-2.5">
-              <div className="rounded-2xl border-2 border-ink bg-cream px-3 py-2.5">
-                <dt className="text-[11px] font-extrabold tracking-wide text-ink-soft uppercase">Size</dt>
-                <dd className="mt-0.5 text-lg font-black">{formatBytes(sticker.size)}</dd>
-              </div>
-              <div className="rounded-2xl border-2 border-ink bg-cream px-3 py-2.5">
-                <dt className="text-[11px] font-extrabold tracking-wide text-ink-soft uppercase">Length</dt>
-                <dd className="mt-0.5 text-lg font-black">{formatSeconds(sticker.durationSeconds)}</dd>
-              </div>
-              <div className="rounded-2xl border-2 border-ink bg-cream px-3 py-2.5">
-                <dt className="text-[11px] font-extrabold tracking-wide text-ink-soft uppercase">Canvas</dt>
-                <dd className="mt-0.5 text-lg font-black">
-                  {STICKER_SPEC.width}×{STICKER_SPEC.height}
-                </dd>
-              </div>
-            </dl>
-            <p className="text-xs leading-relaxed text-ink-soft">
+            <SpecStats size={sticker.size} durationSeconds={sticker.durationSeconds} />
+            <p className="text-xs leading-relaxed text-ink-soft sm:text-[13px]">
               Animated WebP · {formatBytes(sticker.size)} (limit {formatBytes(STICKER_SPEC.maxBytes)}) ·{" "}
               {formatSeconds(sticker.durationSeconds)} long · made {formatShortDate(sticker.createdAt)}. Stays online
               until you delete it.
@@ -318,164 +347,178 @@ export function ExportClient({ stickerId }: { stickerId: string }) {
           </CardContent>
         </Card>
 
-        <div className="space-y-6">
+        <div className="min-w-0 space-y-5">
           {/* Hand-off actions */}
-          <Card className="shadow-pop-lg">
-            <CardHeader>
-              <div className="mb-1 flex size-12 items-center justify-center rounded-2xl border-2 border-ink bg-lime shadow-pop-sm">
-                <Share2 className="size-5" aria-hidden="true" />
-              </div>
-              <CardTitle>Hand it over</CardTitle>
-              <CardDescription>
-                Pick the route your device supports. Either way, you choose the chat and press send in WhatsApp.
-              </CardDescription>
-            </CardHeader>
-            <CardContent className="space-y-4">
-              {shareSupported ? (
-                <div className="space-y-2">
-                  <Button
-                    type="button"
-                    size="lg"
-                    className="w-full"
-                    onClick={handleShare}
-                    disabled={shareState === "sharing"}
-                  >
-                    {shareState === "sharing" ? (
-                      <>
-                        <Loader2 className="animate-spin" aria-hidden="true" /> Opening share sheet…
-                      </>
-                    ) : (
-                      <>
-                        <Share2 aria-hidden="true" /> Share to WhatsApp…
-                      </>
-                    )}
-                  </Button>
-                  <p className="text-xs leading-relaxed text-ink-soft">
-                    Opens your device&apos;s share sheet with the .webp already attached. Choose WhatsApp (or any app),
-                    then tap send. On some phones the sticker arrives as an image or file instead of a ready-made
-                    sticker — WhatsApp decides that.
+          <Card className="shadow-orange">
+            <CardContent className="p-5 sm:p-6">
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <h2 className="title-poster text-[1.95rem] text-balance sm:text-[2.3rem]">
+                    Hand it <span className="text-orange">over.</span>
+                  </h2>
+                  <p className="mt-2 text-sm leading-relaxed text-ink-soft">
+                    Pick the route your device supports. Either way, you choose the chat and press send in WhatsApp.
                   </p>
                 </div>
-              ) : null}
-
-              {shareState === "shared" && shareMessage ? (
-                <p role="status" className="rounded-2xl border-2 border-ink bg-lime/40 px-4 py-3 text-sm leading-relaxed font-bold">
-                  {shareMessage}
-                </p>
-              ) : null}
-              {shareState === "error" && shareMessage ? (
-                <p role="alert" className="rounded-2xl border-2 border-ink bg-coral/20 px-4 py-3 text-sm leading-relaxed font-bold">
-                  {shareMessage}
-                </p>
-              ) : null}
-
-              {shareSupported ? (
-                <div className="flex items-center gap-3 text-[11px] font-extrabold tracking-wide text-ink-soft uppercase">
-                  <span className="h-0.5 flex-1 bg-ink/15" /> or do it manually <span className="h-0.5 flex-1 bg-ink/15" />
-                </div>
-              ) : null}
-
-              {shareSupported ? (
-                <div className="flex flex-wrap gap-3">
-                  <Button asChild variant="secondary" className="flex-1">
-                    <a href={downloadHref} download={fileName}>
-                      <Download aria-hidden="true" /> Download .webp
-                    </a>
-                  </Button>
-                  <Button asChild variant="secondary" className="flex-1">
-                    <a href={WHATSAPP_SHARE_URL} target="_blank" rel="noopener noreferrer">
-                      <ExternalLink aria-hidden="true" /> Open WhatsApp
-                    </a>
-                  </Button>
-                </div>
-              ) : (
-                <div className="space-y-3">
-                  <Button asChild size="lg" variant="primary" className="w-full">
-                    <a href={downloadHref} download={fileName}>
-                      <Download aria-hidden="true" /> Download .webp
-                    </a>
-                  </Button>
-                  <Button asChild size="lg" variant="secondary" className="w-full">
-                    <a href={WHATSAPP_SHARE_URL} target="_blank" rel="noopener noreferrer">
-                      <ExternalLink aria-hidden="true" /> Open WhatsApp
-                    </a>
-                  </Button>
-                </div>
-              )}
-
-              <details open={!shareSupported} className="group rounded-2xl border-2 border-ink bg-cream px-4 py-3">
-                <summary className="flex list-none items-center justify-between gap-2 text-sm font-extrabold">
-                  <span className="inline-flex items-center gap-2">
-                    <Smartphone className="size-4" aria-hidden="true" /> Attach it in WhatsApp — 3 taps
-                  </span>
-                  <span className="text-xs font-bold text-ink-soft group-open:hidden">Show</span>
-                  <span className="hidden text-xs font-bold text-ink-soft group-open:inline">Hide</span>
-                </summary>
-                <ol className="mt-3 space-y-3 text-sm leading-relaxed text-ink-soft">
-                  <li className="flex gap-2.5">
-                    <span className="flex size-5 shrink-0 items-center justify-center rounded-full border-2 border-ink bg-paper text-[11px] font-extrabold text-ink">
-                      1
-                    </span>
-                    <span>
-                      <strong className="font-bold text-ink">Save the .webp</strong> with the Download button above.
-                    </span>
-                  </li>
-                  <li className="flex gap-2.5">
-                    <span className="flex size-5 shrink-0 items-center justify-center rounded-full border-2 border-ink bg-paper text-[11px] font-extrabold text-ink">
-                      2
-                    </span>
-                    <span>
-                      <strong className="font-bold text-ink">Open WhatsApp</strong> with the button above (or the app
-                      yourself) and open the chat where you want the sticker.
-                    </span>
-                  </li>
-                  <li className="flex gap-2.5">
-                    <span className="flex size-5 shrink-0 items-center justify-center rounded-full border-2 border-ink bg-paper text-[11px] font-extrabold text-ink">
-                      3
-                    </span>
-                    <span>
-                      <strong className="font-bold text-ink">Attach the file:</strong> tap the paperclip, choose
-                      Document (or Photo) and pick the downloaded .webp. It may show up as an image or file rather than
-                      a sticker in your tray — that last step is up to WhatsApp, not the browser.
-                    </span>
-                  </li>
-                </ol>
-              </details>
-
-              <p className="flex gap-2.5 rounded-2xl border-2 border-dashed border-ink px-4 py-3 text-xs leading-relaxed text-ink-soft">
-                <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
-                <span>
-                  No auto-send, no auto-install. Browsers can&apos;t send messages from your WhatsApp, attach files to a
-                  chat, or add stickers to your tray for you. Installing a full sticker pack needs a native app.
+                <span
+                  aria-hidden="true"
+                  className="hidden size-11 shrink-0 place-items-center rounded-[0.8rem] border-[1.5px] border-ink bg-butter shadow-ink-xs min-[420px]:grid"
+                >
+                  <Share2 className="size-5" />
                 </span>
-              </p>
+              </div>
+
+              <div className="mt-5 space-y-4">
+                {shareSupported ? (
+                  <div className="space-y-2">
+                    <Button
+                      type="button"
+                      size="lg"
+                      className="w-full justify-between"
+                      onClick={handleShare}
+                      disabled={shareState === "sharing"}
+                    >
+                      {shareState === "sharing" ? "Opening share sheet…" : "Share to WhatsApp…"}
+                      <ActionChip>{shareState === "sharing" ? <Loader2 className="animate-spin" /> : undefined}</ActionChip>
+                    </Button>
+                    <p className="text-xs leading-relaxed text-ink-soft">
+                      Opens your device&apos;s share sheet with the .webp already attached. Choose WhatsApp (or any
+                      app), then tap send. On some phones the sticker arrives as an image or file instead of a
+                      ready-made sticker — WhatsApp decides that.
+                    </p>
+                  </div>
+                ) : null}
+
+                {shareState === "shared" && shareMessage ? (
+                  <p
+                    role="status"
+                    className="rounded-[0.9rem] border-[1.5px] border-ink bg-sage-tint px-4 py-3 text-sm leading-relaxed font-semibold"
+                  >
+                    {shareMessage}
+                  </p>
+                ) : null}
+                {shareState === "error" && shareMessage ? (
+                  <p
+                    role="alert"
+                    className="rounded-[0.9rem] border-[1.5px] border-ink bg-peach/60 px-4 py-3 text-sm leading-relaxed font-semibold"
+                  >
+                    {shareMessage}
+                  </p>
+                ) : null}
+
+                {shareSupported ? (
+                  <div className="label-mono flex items-center gap-3 text-[9.5px] font-bold text-ink-mute">
+                    <span aria-hidden="true" className="h-px flex-1 bg-ink/15" />
+                    or do it manually
+                    <span aria-hidden="true" className="h-px flex-1 bg-ink/15" />
+                  </div>
+                ) : null}
+
+                {shareSupported ? (
+                  <div className="grid gap-2.5 sm:grid-cols-2">
+                    <Button asChild variant="secondary" className="w-full">
+                      <a href={downloadHref} download={fileName}>
+                        <Download aria-hidden="true" /> Download .webp
+                      </a>
+                    </Button>
+                    <Button asChild variant="secondary" className="w-full">
+                      <a href={WHATSAPP_SHARE_URL} target="_blank" rel="noopener noreferrer">
+                        <ExternalLink aria-hidden="true" /> Open WhatsApp
+                      </a>
+                    </Button>
+                  </div>
+                ) : (
+                  <div className="flex flex-col gap-2.5">
+                    <Button asChild size="lg" className="w-full justify-between">
+                      <a href={downloadHref} download={fileName}>
+                        Download .webp{" "}
+                        <ActionChip>
+                          <Download />
+                        </ActionChip>
+                      </a>
+                    </Button>
+                    <Button asChild size="lg" variant="secondary" className="w-full">
+                      <a href={WHATSAPP_SHARE_URL} target="_blank" rel="noopener noreferrer">
+                        <ExternalLink aria-hidden="true" /> Open WhatsApp
+                      </a>
+                    </Button>
+                  </div>
+                )}
+
+                <details
+                  open={!shareSupported}
+                  className="group rounded-[1rem] border border-ink/15 bg-cream/70 px-4 py-2"
+                >
+                  <summary className="flex min-h-11 list-none items-center justify-between gap-2 text-sm font-bold">
+                    <span className="inline-flex items-center gap-2">
+                      <Smartphone className="size-4 shrink-0" aria-hidden="true" /> Attach it in WhatsApp — 3 taps
+                    </span>
+                    <span className="label-mono text-[9.5px] font-bold text-ink-mute group-open:hidden">Show</span>
+                    <span className="label-mono hidden text-[9.5px] font-bold text-ink-mute group-open:inline">Hide</span>
+                  </summary>
+                  <ol className="mt-1 space-y-3 border-t border-ink/10 pt-3 text-sm leading-relaxed text-ink-soft">
+                    <li className="flex gap-2.5">
+                      <span className="mt-px shrink-0 font-mono text-[11px] font-bold text-orange">01</span>
+                      <span>
+                        <strong className="font-bold text-ink">Save the .webp</strong> with the Download button above.
+                      </span>
+                    </li>
+                    <li className="flex gap-2.5">
+                      <span className="mt-px shrink-0 font-mono text-[11px] font-bold text-orange">02</span>
+                      <span>
+                        <strong className="font-bold text-ink">Open WhatsApp</strong> with the button above (or the app
+                        yourself) and open the chat where you want the sticker.
+                      </span>
+                    </li>
+                    <li className="flex gap-2.5">
+                      <span className="mt-px shrink-0 font-mono text-[11px] font-bold text-orange">03</span>
+                      <span>
+                        <strong className="font-bold text-ink">Attach the file:</strong> tap the paperclip, choose
+                        Document (or Photo) and pick the downloaded .webp. It may show up as an image or file rather
+                        than a sticker in your tray — that last step is up to WhatsApp, not the browser.
+                      </span>
+                    </li>
+                  </ol>
+                </details>
+
+                <p className="flex gap-2.5 rounded-[0.9rem] border border-ink/15 border-l-[3px] border-l-orange bg-cream px-4 py-3 text-xs leading-relaxed text-ink-soft">
+                  <AlertTriangle className="mt-0.5 size-4 shrink-0 text-orange" aria-hidden="true" />
+                  <span>
+                    No auto-send, no auto-install. Browsers can&apos;t send messages from your WhatsApp, attach files to
+                    a chat, or add stickers to your tray for you. Installing a full sticker pack needs a native app.
+                  </span>
+                </p>
+              </div>
             </CardContent>
           </Card>
 
           {/* Delete + navigation */}
           {deleteState === "deleted" ? (
-            <Card className="border-ink bg-ink text-cream shadow-pop">
-              <CardHeader>
-                <CardTitle className="text-cream">Sticker deleted</CardTitle>
-                <CardDescription className="text-cream/75">
+            <Card className="border-ink bg-ink text-paper shadow-orange">
+              <CardContent className="p-5 sm:p-6">
+                <span className="label-mono inline-flex items-center gap-2 text-[10.5px] font-bold text-paper/70">
+                  <span aria-hidden="true" className="size-2 shrink-0 bg-orange" /> Aftercare
+                </span>
+                <h2 className="title-poster mt-3 text-[1.95rem] text-balance sm:text-[2.2rem]">
+                  Sticker <span className="text-orange">deleted.</span>
+                </h2>
+                <p className="mt-2 text-sm leading-relaxed text-paper/70">
                   Its link and file no longer work. Nobody can open it now.
-                </CardDescription>
-              </CardHeader>
-              <CardContent className="flex flex-wrap gap-3">
-                <Button asChild variant="primary">
+                </p>
+                <Button asChild variant="secondary" className="mt-5 w-full justify-between sm:w-auto sm:justify-start sm:gap-6">
                   <Link href="/">
-                    Make a new sticker <ArrowRight aria-hidden="true" />
+                    Make a new sticker <ActionChip />
                   </Link>
                 </Button>
               </CardContent>
             </Card>
           ) : (
-            <Card>
-              <CardContent className="flex flex-col gap-3">
+            <Card className="shadow-ink-xs">
+              <CardContent className="space-y-3 p-4 sm:p-5">
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div>
-                    <p className="font-extrabold">Done with this sticker?</p>
-                    <p className="text-sm text-ink-soft">Deleting removes the file and its link for good.</p>
+                    <p className="text-[15px] font-bold">Done with this sticker?</p>
+                    <p className="mt-0.5 text-sm text-ink-soft">Deleting removes the file and its link for good.</p>
                   </div>
                   {hasToken && deleteState === "idle" ? (
                     <Button
@@ -501,8 +544,8 @@ export function ExportClient({ stickerId }: { stickerId: string }) {
                 ) : null}
 
                 {deleteState === "confirm" || deleteState === "deleting" ? (
-                  <div className="space-y-3 rounded-2xl border-2 border-ink bg-coral/20 p-4">
-                    <p className="text-sm font-extrabold">Delete this sticker permanently?</p>
+                  <div className="space-y-3 rounded-[0.95rem] border-[1.5px] border-ink bg-peach/40 p-4">
+                    <p className="text-sm font-bold">Delete this sticker permanently?</p>
                     <p className="text-sm leading-relaxed text-ink-soft">
                       The download link and preview stop working immediately. This can&apos;t be undone.
                     </p>
@@ -511,13 +554,14 @@ export function ExportClient({ stickerId }: { stickerId: string }) {
                         {deleteError}
                       </p>
                     ) : null}
-                    <div className="flex flex-wrap gap-3">
+                    <div className="flex flex-col gap-2.5 min-[420px]:flex-row">
                       <Button
                         type="button"
                         variant="danger"
                         size="sm"
                         onClick={handleDelete}
                         disabled={deleteState === "deleting"}
+                        className="w-full min-[420px]:w-auto"
                       >
                         {deleteState === "deleting" ? (
                           <>
@@ -538,6 +582,7 @@ export function ExportClient({ stickerId }: { stickerId: string }) {
                           setDeleteState("idle");
                           setDeleteError(null);
                         }}
+                        className="w-full min-[420px]:w-auto"
                       >
                         Keep it
                       </Button>
@@ -545,16 +590,19 @@ export function ExportClient({ stickerId }: { stickerId: string }) {
                   </div>
                 ) : null}
 
-                <div className="flex flex-wrap gap-3 pt-1">
-                  <Button asChild variant="ghost" size="sm">
-                    <Link href="/">← Make another sticker</Link>
-                  </Button>
+                <div className="border-t border-ink/10 pt-1">
+                  <Link
+                    href="/"
+                    className="label-mono -ml-2 inline-flex min-h-11 items-center gap-1.5 rounded-full px-2 text-[10.5px] font-bold text-ink-soft underline-offset-4 transition-colors hover:text-ink hover:underline focus-visible:ring-2 focus-visible:ring-ink focus-visible:outline-none"
+                  >
+                    <ArrowLeft className="size-4" aria-hidden="true" /> Make another sticker
+                  </Link>
                 </div>
               </CardContent>
             </Card>
           )}
         </div>
       </div>
-    </div>
+    </ExportShell>
   );
 }

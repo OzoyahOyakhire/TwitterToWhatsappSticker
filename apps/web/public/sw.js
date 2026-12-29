@@ -5,7 +5,7 @@
  * it has nothing to do with WhatsApp: browsers cannot install stickers or send
  * messages from a service worker.
  */
-const VERSION = "sticker-studio-v1";
+const VERSION = "sticker-studio-v2";
 const STATIC_CACHE = `${VERSION}-static`;
 const OFFLINE_URL = "/offline";
 const PRECACHE = [OFFLINE_URL, "/icons/icon-192.png", "/icons/icon-512.png"];

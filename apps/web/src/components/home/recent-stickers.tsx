@@ -2,14 +2,20 @@
 
 import { useMemo, useSyncExternalStore } from "react";
 import Link from "next/link";
-import { ArrowRight, Clock } from "lucide-react";
-import { Badge } from "@/components/ui/badge";
+import { ArrowUpRight } from "lucide-react";
 import { formatBytes, formatSeconds, formatShortDate } from "@/lib/client/format";
 import {
   getOwnedStickersSnapshot,
   parseOwnedStickers,
   subscribeOwnedStickers,
 } from "@/lib/client/sticker-store";
+import { cn } from "@/lib/utils";
+
+const RECENT_TILES = [
+  { emoji: "😂", tile: "bg-butter" },
+  { emoji: "🔥", tile: "bg-peach" },
+  { emoji: "✨", tile: "bg-sage" },
+] as const;
 
 /**
  * Stickers this browser created (from localStorage). Backed by
@@ -23,45 +29,54 @@ export function RecentStickers() {
   if (entries.length === 0) return null;
 
   return (
-    <section aria-labelledby="recent-heading" className="mx-auto w-full max-w-6xl px-4 pb-4 sm:px-6">
-      <div className="flex flex-wrap items-end justify-between gap-3">
+    <section aria-labelledby="recent-heading" className="mx-auto w-full max-w-6xl px-4 pt-12 pb-12 sm:px-6 sm:pt-16 sm:pb-16">
+      <div className="flex flex-wrap items-end justify-between gap-x-6 gap-y-3">
         <div>
-          <Badge variant="paper" className="mb-3">
-            <Clock aria-hidden="true" /> Saved in this browser
-          </Badge>
-          <h2 id="recent-heading" className="text-2xl font-black tracking-tight sm:text-3xl">
-            Stickers you made here
+          <p className="label-mono flex items-center gap-2 text-[11px] font-bold text-ink-soft sm:text-xs">
+            <span aria-hidden="true" className="size-2 bg-orange" />
+            Saved in this browser
+          </p>
+          <h2 id="recent-heading" className="title-poster mt-2.5 text-[2rem] sm:text-[2.6rem]">
+            Stickers you made here.
           </h2>
         </div>
-        <p className="max-w-sm text-sm text-ink-soft">
+        <p className="max-w-sm text-sm leading-relaxed text-ink-soft">
           No account needed: this list lives in this browser only. Open one to share it again or delete it.
         </p>
       </div>
-      <ul className="mt-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-        {entries.map((entry) => (
+
+      <ul className="mt-6 grid gap-3.5 sm:grid-cols-2 sm:gap-4 lg:grid-cols-3">
+        {entries.map((entry, index) => (
           <li key={entry.id}>
             <Link
               href={`/export/${entry.id}`}
-              className="group flex items-center justify-between gap-4 rounded-3xl border-2 border-ink bg-paper p-4 shadow-pop-sm transition-[transform,box-shadow] hover:-translate-y-0.5 hover:shadow-pop focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink focus-visible:ring-offset-2 focus-visible:ring-offset-cream"
+              className="group flex min-h-[72px] items-center justify-between gap-3 rounded-[1.1rem] border-[1.5px] border-ink bg-paper p-3 pr-3.5 shadow-ink-xs transition-[transform,box-shadow] hover:-translate-x-0.5 hover:-translate-y-0.5 hover:shadow-ink focus-visible:ring-2 focus-visible:ring-ink focus-visible:ring-offset-2 focus-visible:ring-offset-cream focus-visible:outline-none"
             >
               <span className="flex min-w-0 items-center gap-3">
-                <img
-                  src="/icons/icon-192.png"
-                  alt=""
-                  width={44}
-                  height={44}
-                  className="size-11 shrink-0 rounded-2xl border-2 border-ink"
-                />
+                <span
+                  aria-hidden="true"
+                  className={cn(
+                    "grid size-12 shrink-0 place-items-center rounded-[0.85rem] border-[1.5px] border-ink text-xl",
+                    RECENT_TILES[index % RECENT_TILES.length].tile,
+                  )}
+                >
+                  {RECENT_TILES[index % RECENT_TILES.length].emoji}
+                </span>
                 <span className="min-w-0">
-                  <span className="block truncate text-sm font-extrabold">{entry.label ?? "Sticker"}</span>
-                  <span className="block text-xs font-bold text-ink-soft">
+                  <span className="block truncate text-sm font-bold">{entry.label ?? "Sticker"}</span>
+                  <span className="label-mono mt-1 block truncate text-[9.5px] leading-none font-bold text-ink-soft">
                     {formatShortDate(entry.createdAt)}
                     {entry.size ? ` · ${formatBytes(entry.size)}` : ""}
                     {entry.durationSeconds ? ` · ${formatSeconds(entry.durationSeconds)}` : ""}
                   </span>
                 </span>
               </span>
-              <ArrowRight className="size-4 shrink-0 transition-transform group-hover:translate-x-0.5" aria-hidden="true" />
+              <span
+                aria-hidden="true"
+                className="grid size-8 shrink-0 place-items-center rounded-[0.55rem] border-[1.5px] border-ink bg-cream text-ink transition-colors group-hover:bg-orange"
+              >
+                <ArrowUpRight className="size-4" strokeWidth={2.4} />
+              </span>
             </Link>
           </li>
         ))}

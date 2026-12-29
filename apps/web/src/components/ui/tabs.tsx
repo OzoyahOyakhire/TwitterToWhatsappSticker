@@ -5,17 +5,14 @@ import * as TabsPrimitive from "@radix-ui/react-tabs";
 import { cn } from "@/lib/utils";
 
 function Tabs({ className, ...props }: React.ComponentProps<typeof TabsPrimitive.Root>) {
-  return <TabsPrimitive.Root data-slot="tabs" className={cn("flex flex-col gap-5", className)} {...props} />;
+  return <TabsPrimitive.Root data-slot="tabs" className={cn("flex flex-col gap-4", className)} {...props} />;
 }
 
 function TabsList({ className, ...props }: React.ComponentProps<typeof TabsPrimitive.List>) {
   return (
     <TabsPrimitive.List
       data-slot="tabs-list"
-      className={cn(
-        "inline-flex w-full items-center gap-1 rounded-full border-2 border-ink bg-paper p-1 shadow-pop-sm sm:w-fit",
-        className,
-      )}
+      className={cn("flex w-full items-center gap-1 rounded-full bg-sand p-1", className)}
       {...props}
     />
   );
@@ -26,7 +23,7 @@ function TabsTrigger({ className, ...props }: React.ComponentProps<typeof TabsPr
     <TabsPrimitive.Trigger
       data-slot="tabs-trigger"
       className={cn(
-        "inline-flex h-10 flex-1 items-center justify-center gap-2 rounded-full px-4 text-sm font-bold whitespace-nowrap text-ink-soft transition-colors hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-50 data-[state=active]:bg-ink data-[state=active]:text-cream sm:flex-none [&_svg]:size-4 [&_svg]:shrink-0",
+        "inline-flex h-11 flex-1 cursor-pointer items-center justify-center gap-2 rounded-full px-3 text-sm font-bold whitespace-nowrap text-ink-soft transition-[background-color,color,box-shadow] hover:text-ink focus-visible:ring-2 focus-visible:ring-ink focus-visible:ring-offset-2 focus-visible:ring-offset-paper focus-visible:outline-none disabled:pointer-events-none disabled:opacity-50 data-[state=active]:bg-paper data-[state=active]:text-ink data-[state=active]:shadow-[0_2px_8px_-2px_rgba(60,48,28,0.35)] [&_svg]:size-4 [&_svg]:shrink-0",
         className,
       )}
       {...props}

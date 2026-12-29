@@ -78,7 +78,13 @@ There is no mock extraction: with `EXTRACTION_ENABLED=false` (the default)
 ## Web app (Phase 3)
 
 Next.js App Router pages, styled with Tailwind v4 + shadcn/ui-style primitives
-(`apps/web/src/components/ui`) on a cream/ink/lime sticker theme.
+(`apps/web/src/components/ui`) in the "Soft Specimen" theme: warm ivory canvas
+with soft pastel washes, a faint technical grid, ink borders with safety-orange
+highlights, condensed uppercase display type (self-hosted Anton + Manrope via
+`next/font/local`), mono spec labels, and ink pill buttons with an orange arrow
+chip. Tokens and shared utilities (`title-poster`, `label-mono`, `bg-grid`,
+`bg-checker`) live in `apps/web/src/app/globals.css`. Every page is laid out
+mobile-first (320 px and up) with 44 px+ touch targets and safe-area padding.
 
 | Route | What it does |
 | --- | --- |

@@ -4,24 +4,23 @@ import { cva, type VariantProps } from "class-variance-authority";
 import { cn } from "@/lib/utils";
 
 const buttonVariants = cva(
-  "inline-flex select-none items-center justify-center gap-2 whitespace-nowrap rounded-full border-2 border-ink text-sm font-bold transition-[transform,box-shadow,background-color,color] duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink focus-visible:ring-offset-2 focus-visible:ring-offset-cream disabled:pointer-events-none disabled:opacity-55 active:translate-x-[1px] active:translate-y-[1px] [&_svg]:size-4 [&_svg]:shrink-0",
+  "inline-flex min-w-0 cursor-pointer items-center justify-center gap-2 rounded-full border-[1.5px] border-transparent text-[15px] font-bold whitespace-nowrap transition-[transform,box-shadow,background-color,color,border-color] duration-150 select-none [--chip-h:2rem] [--chip-w:2.25rem] [&:has([data-slot=action-chip])]:pr-1.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink focus-visible:ring-offset-2 focus-visible:ring-offset-cream active:translate-y-0 disabled:pointer-events-none disabled:opacity-55 [&>svg]:size-4 [&>svg]:shrink-0",
   {
     variants: {
       variant: {
         primary:
-          "bg-lime text-ink shadow-pop hover:-translate-y-0.5 hover:bg-lime-bright hover:shadow-pop-lg active:shadow-pop-sm",
+          "border-ink bg-ink text-paper shadow-[0_10px_22px_-12px_rgba(22,23,19,0.75)] hover:-translate-y-0.5 hover:bg-[#25261f] active:shadow-none",
         secondary:
-          "bg-paper text-ink shadow-pop hover:-translate-y-0.5 hover:bg-white active:shadow-pop-sm",
-        ink: "bg-ink text-cream shadow-pop hover:-translate-y-0.5 hover:bg-ink-soft active:shadow-pop-sm",
+          "border-ink bg-paper text-ink shadow-[0_4px_10px_-6px_rgba(60,48,28,0.38)] hover:-translate-y-0.5 hover:bg-white hover:shadow-[0_7px_14px_-7px_rgba(60,48,28,0.45)] active:shadow-none",
         ghost: "border-transparent text-ink hover:bg-ink/5",
         danger:
-          "bg-coral text-ink shadow-pop hover:-translate-y-0.5 hover:bg-[#ff7f63] active:shadow-pop-sm",
+          "border-ink bg-orange text-ink shadow-[0_4px_10px_-6px_rgba(255,75,0,0.55)] hover:-translate-y-0.5 hover:bg-orange-dark active:shadow-none",
       },
       size: {
-        default: "h-12 px-6 text-base",
-        sm: "h-9 px-4 text-sm",
-        lg: "h-14 px-8 text-lg",
-        icon: "size-11",
+        default: "h-12 px-5 [--chip-h:2rem] [--chip-w:2.25rem]",
+        sm: "h-11 px-4 text-sm [--chip-h:1.75rem] [--chip-w:2rem]",
+        lg: "h-14 px-6 text-base [--chip-h:2.5rem] [--chip-w:2.75rem]",
+        icon: "size-11 p-0 [--chip-h:1.75rem] [--chip-w:2rem]",
       },
     },
     defaultVariants: {

@@ -18,17 +18,14 @@ function Progress({ value = null, label, className, ...props }: ProgressProps) {
       aria-valuenow={clamped ?? undefined}
       aria-valuetext={clamped === null ? "In progress" : undefined}
       data-slot="progress"
-      className={cn(
-        "relative h-3.5 w-full overflow-hidden rounded-full border-2 border-ink bg-paper",
-        className,
-      )}
+      className={cn("relative h-3 w-full overflow-hidden rounded-full border-[1.5px] border-ink bg-sand", className)}
       {...props}
     >
       {clamped === null ? (
-        <div className="absolute inset-y-0 left-0 w-[30%] animate-slide rounded-full bg-lime" />
+        <div className="absolute inset-y-0 left-0 w-[32%] animate-slide rounded-full bg-orange" />
       ) : (
         <div
-          className="h-full rounded-full bg-lime transition-[width] duration-500 ease-out"
+          className="h-full rounded-full bg-orange transition-[width] duration-500 ease-out"
           style={{ width: `${clamped}%` }}
         />
       )}
