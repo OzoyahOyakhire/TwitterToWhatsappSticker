@@ -13,6 +13,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
   ...config,
   name: "Sticker Studio",
   slug: "sticker-studio",
+  owner: "ozeed",
   scheme: "stickerstudio",
   version: "1.0.0",
   orientation: "portrait",
@@ -76,5 +77,9 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
   },
   extra: {
     apiBaseUrl: API_BASE_URL,
+    eas: {
+      // Linked EAS project (@ozeed/sticker-studio) used for cloud builds.
+      projectId: "9c8f6b1a-a0ae-443e-98f2-63c01a24f796",
+    },
   },
 });
