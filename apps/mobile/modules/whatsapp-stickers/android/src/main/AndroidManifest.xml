@@ -1,0 +1,21 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+  <!--
+    WhatsApp reads sticker packs through this ContentProvider (see the official
+    WhatsApp/stickers sample). It is merged into the app manifest by the Android
+    manifest merger; ${applicationId} resolves to the app's package name.
+  -->
+  <application>
+    <provider
+      android:name="com.stickerstudio.whatsappstickers.StickerContentProvider"
+      android:authorities="${applicationId}.stickercontentprovider"
+      android:enabled="true"
+      android:exported="true"
+      android:readPermission="com.whatsapp.sticker.READ" />
+  </application>
+
+  <!-- Package visibility (Android 11+) for the whitelist check and the add-pack intent. -->
+  <queries>
+    <package android:name="com.whatsapp" />
+    <package android:name="com.whatsapp.w4b" />
+  </queries>
+</manifest>

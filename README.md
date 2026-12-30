@@ -35,6 +35,7 @@ original Redis/BullMQ code path remains available as `QUEUE_DRIVER=redis`.
 apps/
   web/       Next.js 16 App Router (UI + JSON API routes)
   worker/    BullMQ worker process + FFmpeg conversion pipeline
+  mobile/    Expo / React Native app (Android + iOS) with a local WhatsApp sticker-pack module
 packages/
   shared/    Isomorphic types, Zod schemas, key rules, LocalObjectStorage
   backend/   Server-only: env config, Drizzle schema/migrations/repos, R2 adapter, BullMQ queue, delete tokens
@@ -197,6 +198,73 @@ object it just uploaded.
   container, and still fails cleanly (`EXTRACTION_FAILED`/`UNSUPPORTED_FORMAT`)
   whenever the site changes again. The current markup is covered by fixture
   tests and was verified live against one real X link (an MP4 re-encoded GIF).
+
+## Mobile app (Expo — Android & iOS)
+
+`apps/mobile` is the Sticker Studio app for phones. It talks to the same API
+(production URL baked in via `EXPO_PUBLIC_API_URL`) and adds the one thing a
+browser can't do: handing WhatsApp a real sticker pack.
+
+- **Flow:** pick a clip from the gallery / files (or share one into the app, or
+  paste a link) → upload → live job screen → animated WebP preview → hand-off
+  screen → library of stickers made on this phone.
+- **"Add to tray" packs:** WhatsApp requires packs of 3–30 stickers that are
+  all animated or all static, so each pack bundles the user's sticker with two
+  animated starter stickers (`assets/stickers/starter-*.webp`) and a 96×96 tray
+  icon. The pack name is derived from the clip label (`Sticker Studio - <label>`).
+- **Android** registers a `ContentProvider` (`<package>.stickercontentprovider`,
+  read permission `com.whatsapp.sticker.READ`) that serves pack metadata and
+  sticker bytes from app storage, then launches
+  `com.whatsapp.intent.action.ENABLE_STICKER_PACK` (consumer WhatsApp first,
+  then WhatsApp Business). Pack-added state is read from WhatsApp's whitelist
+  provider.
+- **iOS** puts the pack JSON (base64 WebP stickers + tray PNG) on the
+  pasteboard as `net.whatsapp.third-party.sticker-pack` and opens
+  `whatsapp://stickerPack`. iOS has no whitelist query, so the app never claims
+  it verified the tray there.
+- **Honest limits:** nothing is sent or installed silently. WhatsApp always
+  shows its own Add confirmation, and sharing a `.webp` uses the system share
+  sheet so the user picks the chat and presses send. The app has no accounts;
+  history and delete tokens live only on the device (SQLite-backed
+  `localStorage` via `expo-sqlite/localStorage/install`). Sticker files are
+  cached under the app's document directory for offline previews, sharing and
+  packs.
+
+### Project layout
+
+```
+apps/mobile/
+  app.config.ts              Expo config (plugins, API URL, package IDs)
+  eas.json                   EAS build profiles (preview = internal APK)
+  src/app/                   expo-router routes: index, editor/[id], sticker/[id], tray/[id], library
+  src/components/            Soft Specimen UI ported to React Native
+  src/lib/                   API client, upload (native File.upload), history, pack rules, tray flow
+  modules/whatsapp-stickers/ Local Expo module: Kotlin (Android) + Swift (iOS)
+  assets/                    fonts, app icons, starter stickers, tray icon
+```
+
+### Running and checking
+
+```bash
+pnpm install
+pnpm --filter @whatsapp-sticker/mobile typecheck
+pnpm --filter @whatsapp-sticker/mobile lint
+pnpm --filter @whatsapp-sticker/mobile test
+```
+
+The native module, share-intent receiver and sticker packs need a custom build —
+Expo Go won't have them. Builds are done in the cloud with EAS:
+
+```bash
+cd apps/mobile
+npx eas-cli@latest login
+npx eas-cli@latest build -p android --profile preview
+```
+
+`preview` produces an installable APK for internal distribution. Run
+`eas build -p ios --profile preview` on a Mac/CI with Apple credentials for iOS.
+Expo web (`expo export --platform web`) exists only as a browser preview for
+layout checks; tray packs are disabled there and the UI says so.
 
 ## Data model (PostgreSQL)
 
