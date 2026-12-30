@@ -21,7 +21,7 @@ import { localStickerUri } from "@/lib/files";
 import { getOwned } from "@/lib/history";
 import { packIdentifierFor, packNameFor } from "@/lib/pack";
 import { BORDER, colors, fonts, labelMono, radii, shadows } from "@/lib/theme";
-import { addStickerToWhatsAppTray, getWhatsAppStatus, isPackAdded } from "@/lib/tray";
+import { addStickerToWhatsAppTray, getWhatsAppStatus, hasNativeStickerBridge, isPackAdded } from "@/lib/tray";
 import type { NativeWhatsAppStatus } from "../../../modules/whatsapp-stickers";
 
 const TRAY_ICON: number = require("@/assets/stickers/tray-icon.png");
@@ -100,6 +100,9 @@ export function TrayScreen({ stickerId }: { stickerId: string }) {
   const router = useRouter();
   const { width } = useWindowDimensions();
   const isWeb = Platform.OS === "web";
+  // Expo Go doesn't include our local WhatsAppStickers module (only custom builds do).
+  const nativeBridge = hasNativeStickerBridge();
+  const traySupported = !isWeb && nativeBridge;
 
   const [label] = useState<string | null>(() => getOwned(stickerId)?.label ?? null);
   const identifier = packIdentifierFor(stickerId);
@@ -207,7 +210,7 @@ export function TrayScreen({ stickerId }: { stickerId: string }) {
   const cardInner = contentWidth - 3 - 28;
   const tile = Math.max(72, Math.min(112, Math.floor((cardInner - 16) / 3)));
   const preview = tile - 22;
-  const canOpen = installed && !isWeb;
+  const canOpen = installed && traySupported;
 
   return (
     <ScreenScroll>
@@ -294,6 +297,13 @@ export function TrayScreen({ stickerId }: { stickerId: string }) {
           <Callout tone="info" title="APP FEATURE">
             Tray packs live in the Sticker Studio app for Android and iPhone. This browser preview can&apos;t open
             WhatsApp&apos;s Add screen — share the .webp from the sticker page instead.
+          </Callout>
+        </View>
+      ) : !nativeBridge ? (
+        <View style={{ marginTop: 16 }}>
+          <Callout tone="info" title="EXPO GO PREVIEW">
+            Tray packs need the installed Sticker Studio app — Expo Go can&apos;t add packs to WhatsApp. Everything
+            else works here: pick a clip, make your sticker, and share or save the .webp.
           </Callout>
         </View>
       ) : status === null ? (

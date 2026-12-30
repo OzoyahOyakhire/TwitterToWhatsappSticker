@@ -14,11 +14,17 @@ import type {
 let nativeModule: WhatsAppStickersNativeModule | null = null;
 try {
   nativeModule = requireNativeModule<WhatsAppStickersNativeModule>("WhatsAppStickers");
-} catch (error) {
-  console.warn("[whatsapp-stickers] native module unavailable", error);
+} catch {
+  // Expo Go (or a build without the local module) doesn't ship WhatsAppStickers.
+  // Every helper below degrades to a friendly "not available" result instead of crashing.
 }
 
 const EMPTY_STATUS: NativeWhatsAppStatus = { whatsappInstalled: false, businessInstalled: false, authority: "" };
+
+/** True in builds that include the local WhatsApp sticker-pack module (not Expo Go / web). */
+export function hasNativeStickerBridge(): boolean {
+  return nativeModule !== null;
+}
 
 export async function getWhatsAppStatus(): Promise<NativeWhatsAppStatus> {
   if (!nativeModule) return EMPTY_STATUS;

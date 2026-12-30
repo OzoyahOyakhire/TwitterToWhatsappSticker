@@ -8,6 +8,10 @@ import type {
 /** Browser preview build: there is no native sticker-pack bridge. */
 const EMPTY_STATUS: NativeWhatsAppStatus = { whatsappInstalled: false, businessInstalled: false, authority: "" };
 
+export function hasNativeStickerBridge(): boolean {
+  return false;
+}
+
 export async function getWhatsAppStatus(): Promise<NativeWhatsAppStatus> {
   return EMPTY_STATUS;
 }

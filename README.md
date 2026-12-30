@@ -252,6 +252,19 @@ pnpm --filter @whatsapp-sticker/mobile lint
 pnpm --filter @whatsapp-sticker/mobile test
 ```
 
+### Trying it in Expo Go
+
+For a quick look on a real phone without installing the APK, run `npx expo start`
+in `apps/mobile` and scan the QR code with Expo Go (Android) or the Camera app
+(iOS). The composer, upload + conversion, animated preview, share/save,
+download, delete and library all work in Expo Go because they use Expo SDK
+modules that Expo Go ships with.
+
+Two things do **not** work in Expo Go, because they rely on custom native code
+that only exists in the installed app: "Add to tray" sticker packs (the tray
+screen says so instead of failing silently) and receiving clips/links shared
+from other apps into Sticker Studio. Those need the APK / iOS build below.
+
 The native module, share-intent receiver and sticker packs need a custom build —
 Expo Go won't have them. Builds are done in the cloud with EAS:
 

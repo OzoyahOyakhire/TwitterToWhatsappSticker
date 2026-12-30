@@ -11,7 +11,7 @@ import {
   packNameFor,
   userStickerAccessibilityText,
 } from "./pack";
-import { addStickerPack, getWhatsAppStatus, isPackAdded } from "./whatsapp";
+import { addStickerPack, getWhatsAppStatus, hasNativeStickerBridge, isPackAdded } from "./whatsapp";
 
 const STARTER_ASSETS: readonly number[] = [
   require("@/assets/stickers/starter-laugh.webp"),
@@ -116,4 +116,4 @@ export async function addStickerToWhatsAppTray(info: TrayStickerInfo): Promise<A
   }
 }
 
-export { getWhatsAppStatus, isPackAdded, packIdentifierFor, packNameFor };
+export { getWhatsAppStatus, hasNativeStickerBridge, isPackAdded, packIdentifierFor, packNameFor };
